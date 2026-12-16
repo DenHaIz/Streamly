@@ -137,3 +137,49 @@ describe('connection test', () => {
     expect(lan.items.find((i) => i.id === 'radminAddress')).toMatchObject({ status: 'warn', hint: 'notInNetwork' })
   })
 })
+
+describe('elevated setup script', () => {
+  it('fits the Windows command line even with long Cyrillic paths', async () => {
+    const { elevatedCommand, minifyPs, MAX_ELEVATED_COMMAND } = await import('../src/main/elevate')
+    const { SETUP_SCRIPT } = await import('../src/main/services/apollo/installer')
+    const user = 'C:\Users\Очень Длинное Имя Пользователя Windows Для Проверки\AppData\Local\Programs\Streamly'
+    const cmd = elevatedCommand(
+      SETUP_SCRIPT,
+      {
+        Installer: `${user}\resources\vendor\apollo\Apollo-setup.exe`,
+        ExpectedHash: 'A'.repeat(64),
+        Program: `${user}\Streamly.exe`,
+        InstallApollo: true,
+        Firewall: true,
+        StartService: true,
+        InstallGamepad: true,
+        ServiceControl: true
+      },
+      `${user}\Temp\streamly-00000000-0000-0000-0000-000000000000.json`
+    )
+    // Запас: скрипт ещё будет расти.
+    expect(cmd.length).toBeLessThan(MAX_ELEVATED_COMMAND * 0.5)
+    // Идёт в командную строку открытым текстом: двойная кавычка сломала бы разбор аргументов.
+    expect(cmd).not.toContain('"')
+    // Без комментариев и отступов, но все команды на месте.
+    const min = minifyPs(SETUP_SCRIPT)
+    expect(min).not.toMatch(/^\s|^#/m)
+    expect(min).toContain('New-NetFirewallRule')
+    expect(min.split('\n').length).toBeLessThan(SETUP_SCRIPT.split('\n').length)
+  })
+
+  it('sees the Apollo service right in any order sc prints it (no UAC on every host start)', async () => {
+    const { hasServiceAce, SERVICE_ACE, SERVICE_ACE_RE, SETUP_SCRIPT } = await import('../src/main/services/apollo/installer')
+    // Так sc sdshow выводит запись, которую мы добавили как (A;;RPWPLCLO;;;AU).
+    const real = 'D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;LCRPWPLO;;;AU)S:(AU;FA;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;WD)'
+    expect(hasServiceAce(real)).toBe(true)
+    expect(hasServiceAce(`D:${SERVICE_ACE}`)).toBe(true)
+    // Без права остановки (WP) или не для AU — нет.
+    expect(hasServiceAce('D:(A;;LCRPLO;;;AU)')).toBe(false)
+    expect(hasServiceAce('D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCLCSWLOCRRC;;;IU)')).toBe(false)
+    // «RP» на стыке двух прав не считается: CR + PW.
+    expect(hasServiceAce('D:(A;;CRPWLO;;;AU)')).toBe(false)
+    // Скрипт настройки проверяет тем же выражением, а не строкой.
+    expect(SETUP_SCRIPT).toContain(`-cnotmatch '${SERVICE_ACE_RE}'`)
+  })
+})

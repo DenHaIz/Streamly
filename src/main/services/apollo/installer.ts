@@ -7,6 +7,14 @@ export const APOLLO_SERVICE = 'ApolloService'
 export const FIREWALL_RULE = 'Streamly'
 /** ACE для службы Apollo: прошедшие проверку пользователи могут запускать, останавливать и опрашивать её. */
 export const SERVICE_ACE = '(A;;RPWPLCLO;;;AU)'
+/**
+ * Есть ли у прошедших проверку пользователей (AU) права запуска, остановки и опроса службы. sc sdshow выводит права
+ * в своём порядке (LCRPWPLO), а не в том, в каком их записали: сравнивать строкой нельзя — до 0.7 проверка
+ * не проходила никогда, окно UAC появлялось при каждом «Я хост», а запись дописывалась снова и снова.
+ * Права — пары букв, поэтому ищем их по чётным позициям. То же выражение — в скрипте настройки.
+ */
+export const SERVICE_ACE_RE = String.raw`\(A;;(?=(?:[A-Z]{2})*?RP)(?=(?:[A-Z]{2})*?WP)(?=(?:[A-Z]{2})*?LO)(?:[A-Z]{2})+;;;AU\)`
+export const hasServiceAce = (sd: string): boolean => new RegExp(SERVICE_ACE_RE).test(sd)
 
 // Выполняется с правами администратора. Переменные $Installer, $ExpectedHash, $Program, $InstallApollo,
 // $Firewall, $StartService, $InstallGamepad, $ServiceControl и $ResultFile подставляет runElevatedScript.
@@ -54,7 +62,7 @@ try {
     & sc.exe config '${APOLLO_SERVICE}' start= demand | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "sc config failed: $LASTEXITCODE" }
     $sd = ((& sc.exe sdshow '${APOLLO_SERVICE}') -join '').Trim()
-    if ($sd -notlike '*${SERVICE_ACE}*') {
+    if ($sd -cnotmatch '${SERVICE_ACE_RE}') {
       if ($sd -like '*S:*') { $sd = $sd.Replace('S:', '${SERVICE_ACE}S:') } else { $sd = $sd + '${SERVICE_ACE}' }
       & sc.exe sdset '${APOLLO_SERVICE}' $sd | Out-Null
       if ($LASTEXITCODE -ne 0) { throw "sc sdset failed: $LASTEXITCODE" }
@@ -167,7 +175,7 @@ export class ApolloInstaller {
       firewall: hasProgram(fw.stdout, this.programPath) && /100\.64\.0\.0\/(10|255\.192\.0\.0)/.test(fw.stdout),
       gamepadDriver: vigem !== 'missing',
       sunshineRunning: sunshine === 'running',
-      serviceControl: svc !== 'missing' && manual && sd.stdout.includes(SERVICE_ACE),
+      serviceControl: svc !== 'missing' && manual && hasServiceAce(sd.stdout),
       version
     }
   }

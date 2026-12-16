@@ -1,8 +1,8 @@
 import { Socket } from 'node:net'
 import { SIGNALING_PORT } from '@shared/protocol'
-import type { CheckItem, CheckReport, NetStatus } from '@shared/types'
+import type { CheckItem, CheckReport, NetStatus, VpnKind, VpnPeer } from '@shared/types'
 import { run } from '../../elevate'
-import { isRadminIp, linkFor } from './vpn'
+import { isCgnatIp, isRadminIp, linkFor } from './vpn'
 
 export type PortState = 'open' | 'refused' | 'timeout'
 
@@ -40,7 +40,12 @@ export interface DiagnoseDeps {
   moonlightAvailable: boolean
   probe?: typeof probePort
   ping?: typeof pingHost
+  /** Хост по данным NetBird/Tailscale: напрямую или через ретранслятор. */
+  peer?: Pick<VpnPeer, 'direct' | 'online'>
 }
+
+/** Id пункта «сеть на этом ПК» по виду сети (diag.checks.*). */
+const NET_ITEM: Record<VpnKind, string> = { radmin: 'radmin', zerotier: 'zerotier', netbird: 'netbird', tailscale: 'tailscale', other: 'otherNet' }
 
 /**
  * Проверка связи клиента с хостом: что именно не так и что исправить.
@@ -54,14 +59,22 @@ export async function diagnoseHost(address: string, d: DiagnoseDeps): Promise<Ch
     items.push({ id, status, hint: status === 'ok' ? undefined : hint, value })
   }
 
-  // Через какую сеть идём к хосту: адрес Radmin (26.x) или подсеть своего ZeroTier.
+  // Через какую сеть идём к хосту: адрес Radmin (26.x), подсеть своего NetBird, Tailscale, ZeroTier или разрешённого адаптера.
   const link = linkFor(address, d.net.links)
-  const viaZt = link?.kind === 'zerotier'
-  const online = viaZt || d.net.radmin.connected || (!isRadminIp(address) && d.net.links.length > 0)
-  if (viaZt) add('zerotier', 'ok', 'zerotier', link.ip)
-  else add('radmin', d.net.radmin.connected ? 'ok' : 'fail', d.net.links.length ? 'radminOrZt' : 'radmin', d.net.radmin.ip ?? d.net.links[0]?.ip)
-  add('radminAddress', link || isRadminIp(address) ? 'ok' : 'warn', d.net.zerotier.connected ? 'notInZtNetwork' : 'notRadminAddress', address)
+  const radminAddr = isRadminIp(address)
+  // 100.64.0.0/10 — адрес NetBird или Tailscale: какой из двух, по адресу не понять.
+  const overlayAddr = !link && isCgnatIp(address)
+  const online = !!link || (radminAddr ? d.net.radmin.connected : d.net.links.length > 0 && !overlayAddr)
+  if (link) add(NET_ITEM[link.kind], 'ok', undefined, link.ip)
+  else if (radminAddr) add('radmin', d.net.radmin.connected ? 'ok' : 'fail', d.net.links.length ? 'radminOrZt' : 'radmin', d.net.radmin.ip ?? d.net.links[0]?.ip)
+  else if (overlayAddr) add('overlay', 'fail', 'overlay', d.net.netbird.ip ?? d.net.tailscale.ip)
+  else add('network', d.net.links.length ? 'ok' : 'fail', 'noNetwork', d.net.links[0]?.ip)
+  add('radminAddress', link || radminAddr || overlayAddr ? 'ok' : 'warn', 'notInNetwork', address)
   add('moonlight', d.moonlightAvailable ? 'ok' : 'fail', 'moonlight')
+  // NetBird и Tailscale знают, напрямую ли соединение: через ретранслятор задержка выше и скачет.
+  if ((link?.kind === 'netbird' || link?.kind === 'tailscale') && d.peer?.direct !== undefined) {
+    add('path', d.peer.direct ? 'ok' : 'warn', 'relayed')
+  }
 
   const [rtt, streamly, ...apollo] = await Promise.all([
     ping(address),
@@ -69,7 +82,7 @@ export async function diagnoseHost(address: string, d: DiagnoseDeps): Promise<Ch
     ...APOLLO_PORTS.map((p) => probe(address, p))
   ])
   if (rtt === undefined) add('ping', 'warn', 'pingBlocked')
-  else add('ping', rtt > RELAY_RTT_MS ? 'warn' : 'ok', 'highLatency', `${rtt} ms`)
+  else add('ping', rtt > RELAY_RTT_MS ? 'warn' : 'ok', link?.kind === 'radmin' || (!link && radminAddr) ? 'highLatency' : 'highLatencyNet', `${rtt} ms`)
 
   const reachable = rtt !== undefined || streamly !== 'timeout' || apollo.some((s) => s !== 'timeout')
   add(

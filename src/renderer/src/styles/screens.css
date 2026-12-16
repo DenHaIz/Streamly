@@ -2155,7 +2155,7 @@ html.notify-mode body {
 
 /* ---------- Проверка канала ---------- */
 .modal:has(.channel) {
-  width: min(560px, 100%);
+  width: min(660px, 100%);
 }
 
 .modal-title {
@@ -2238,9 +2238,52 @@ html.notify-mode body {
 
 .channel-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
   gap: var(--space-m);
   margin-top: var(--space-l);
+}
+
+.channel-findings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-s);
+  margin-top: var(--space-l);
+}
+
+.channel-finding {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-m);
+  padding: var(--space-m) var(--space-l);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text-muted);
+}
+
+.channel-finding.warn {
+  color: var(--warning-text);
+}
+
+.channel-finding > svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.channel-finding-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.channel-finding-title {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.channel-finding-sub {
+  margin-top: var(--space-xs);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
 }
 
 .channel-card {
@@ -2289,4 +2332,32 @@ html.notify-mode body {
   flex-wrap: wrap;
   gap: var(--space-s);
   margin-top: var(--space-l);
+}
+
+/* «Нужна общая сеть»: запасные сети */
+.net-alt {
+  margin: 0 0 var(--space-m);
+  padding: var(--space-m) var(--space-l);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.net-alt:last-of-type {
+  margin-bottom: var(--space-l);
+}
+
+.net-alt-title {
+  margin-bottom: var(--space-xs);
+  font-weight: 600;
+}
+
+.net-alt-text {
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+
+.sc-head-actions {
+  display: flex;
+  gap: var(--space-xs);
+  align-items: center;
 }

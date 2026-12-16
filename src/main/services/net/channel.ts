@@ -35,20 +35,31 @@ export function unstable(s: PingStats | undefined): boolean {
 }
 
 /**
- * Вывод «Проверки канала»: сравниваем путь до хоста с путём до интернета в то же время.
- * Скачет и то и другое — дело в линии игрока (Wi-Fi, загрузки, провайдер); скачет только хост — в пути через сеть.
+ * Вывод «Проверки канала»: сравниваем путь до хоста с путём до интернета и до своего роутера в то же время.
+ * Скачет уже до роутера — дело в Wi-Fi или домашней сети; до роутера ровно, а до интернета нет — в провайдере;
+ * скачет только хост — в пути через сеть.
  */
-export function channelVerdict(r: { host?: PingStats; internet?: PingStats; wifi: boolean; signal?: number; direct?: boolean }): ChannelVerdict {
+export function channelVerdict(r: {
+  host?: PingStats
+  internet?: PingStats
+  wifi: boolean
+  signal?: number
+  direct?: boolean
+  /** Скачет уже до роутера (gatewayBad); undefined — роутер не замерен. */
+  homeBad?: boolean
+}): ChannelVerdict {
   const hostDown = !r.host || r.host.lost === r.host.sent
   const netDown = !r.internet || r.internet.lost === r.internet.sent
   if (hostDown) return netDown ? 'no_internet' : 'host_down'
   const hostBad = unstable(r.host)
   const netBad = !netDown && unstable(r.internet)
   const weakWifi = r.wifi && r.signal !== undefined && r.signal < 60
-  if (hostBad && (netBad || netDown)) return r.wifi ? 'wifi' : 'line'
+  const home = r.wifi ? 'wifi' : 'home'
+  if ((hostBad || netBad) && r.homeBad) return home
+  if (hostBad && (netBad || netDown)) return r.homeBad === false ? 'line' : r.wifi ? 'wifi' : 'line'
   if (hostBad) return weakWifi ? 'wifi' : r.direct === false ? 'relay' : 'route'
   if (r.host!.medianMs > 80) return r.direct === false ? 'relay' : 'far'
-  if (netBad && r.wifi) return 'wifi'
+  if (netBad && r.wifi && r.homeBad !== false) return 'wifi'
   return 'ok'
 }
 

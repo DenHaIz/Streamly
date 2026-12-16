@@ -38,6 +38,7 @@ import { MoonlightRunner } from './services/moonlight/runner'
 import { detectNetworks, hasBroadcast, linkFor, netOnline, pickAddress } from './services/net/vpn'
 import { NETBIRD_EXE, peerInfo, peerTargets, readNetbird, readTailscale, type VendorNet } from './services/net/vendors'
 import { channelVerdict, pingHost, pingInternet, pingStats, unstable, wifiSignal } from './services/net/channel'
+import { fixWifiPower, gatewayBad, netFindings, netInfo, pingGateway, wifiScanPeriod, type GatewayPing } from './services/net/netcheck'
 import { probeHosts, vpnNeighbors } from './services/net/discovery'
 import { diagnoseHost, probePort } from './services/net/diagnose'
 import { UpdateService } from './services/update/updater'
@@ -1246,45 +1247,76 @@ void app.whenReady().then(() => {
   handle(IPC.clientDiagnose, async (address: string) => {
     const a = String(address).trim()
     if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(a)) return { target: a, items: [], summary: 'badAddress' }
-    const report = await diagnoseHost(a, { net: refreshNet(), moonlightAvailable: moonlight.available })
+    await refreshVendors().catch(() => undefined)
+    const report = await diagnoseHost(a, { net: refreshNet(), moonlightAvailable: moonlight.available, peer: peerInfo([vendor.netbird, vendor.tailscale], a) })
     log(`[diag] ${a}: ${report.summary} ${report.items.map((i) => `${i.id}=${i.status}${i.value ? `(${i.value})` : ''}`).join(' ')}`)
     return report
   })
-  handle(IPC.clientChannelCheck, async (address?: string): Promise<ChannelReport> => {
+  handle(IPC.clientChannelCheck, async (address?: string, long?: boolean): Promise<ChannelReport> => {
     const a = typeof address === 'string' && /^\d{1,3}(\.\d{1,3}){3}$/.test(address.trim()) ? address.trim() : undefined
     await refreshVendors().catch(() => undefined)
     const n = refreshNet()
     const link = a ? linkFor(a, n.links) : undefined
-    // 20 с по 4 пинга в секунду: хватает, чтобы поймать всплески очереди и (часто) поиск сетей Wi-Fi.
-    const count = 80
+    // 20 с по 4 пинга в секунду: хватает, чтобы поймать всплески очереди. Долгая — 2 минуты: фоновый поиск сетей Wi-Fi
+    // идёт раз в 30–120 с. Одновременно — пинг своего роутера и сведения о ПК (перехватчики, VPN, энергосбережение).
     const intervalMs = 250
-    const [hostSamples, netSamples, wifi] = await Promise.all([
+    const count = long === true ? 480 : 80
+    const [hostSamples, netSamples, gw, info, wifiHelper] = await Promise.all([
       a ? pingHost(a, { bindIp: link?.ip, count, intervalMs }) : Promise.resolve(undefined),
       pingInternet({ count, intervalMs }),
+      pingGateway(count, intervalMs).catch(() => ({ samples: [] }) as GatewayPing),
+      netInfo().catch(() => undefined),
       helper.available ? helper.netInfo().then((l) => !!internetAdapter(l)?.wifi).catch(() => false) : Promise.resolve(false)
     ])
+    const wifi = gw.wifi ?? info?.wifi ?? wifiHelper
     const signal = wifi ? await wifiSignal() : undefined
     const direct = a ? peerInfo([vendor.netbird, vendor.tailscale], a)?.direct : undefined
     const host = hostSamples ? pingStats(hostSamples) : undefined
     const internet = pingStats(netSamples)
-    const verdict = a ? channelVerdict({ host, internet, wifi, signal, direct }) : unstable(internet) ? (wifi ? 'wifi' : 'line') : 'ok'
+    const gateway = gw.gateway && gw.samples.length ? pingStats(gw.samples) : undefined
+    const homeBad = gateway ? gatewayBad(gateway, gw.samples, wifi) : undefined
+    const verdict = a
+      ? channelVerdict({ host, internet, wifi, signal, direct, homeBad })
+      : homeBad
+        ? wifi
+          ? 'wifi'
+          : 'home'
+        : unstable(internet)
+          ? wifi && homeBad !== false
+            ? 'wifi'
+            : 'line'
+          : 'ok'
+    const scanPeriodSec = wifi && long === true ? wifiScanPeriod(gw.samples.length ? gw.samples : (hostSamples ?? netSamples), intervalMs) : undefined
+    const findings = netFindings(info, { scanPeriodSec })
     const kinds = [...new Set(n.links.map((l) => l.kind))] as VpnKind[]
     const report: ChannelReport = {
       ...(a ? { address: a } : {}),
       ...(link ? { kind: link.kind } : {}),
       ...(host ? { host } : {}),
       ...(internet ? { internet } : {}),
+      ...(gateway ? { gateway } : {}),
       wifi,
       ...(signal !== undefined ? { signal } : {}),
       ...(direct !== undefined ? { direct } : {}),
       verdict,
       alternatives: kinds.filter((k) => k !== link?.kind),
+      findings,
+      ...(long === true ? { long: true } : {}),
       at: Date.now()
     }
     const fmt = (p?: { medianMs: number; p95Ms: number; maxMs: number; lost: number; sent: number; spikes: number }): string =>
       p ? `med ${p.medianMs} p95 ${p.p95Ms} max ${p.maxMs} lost ${p.lost}/${p.sent} spikes ${p.spikes}` : '-'
-    log(`[channel] ${a ?? 'internet only'} via ${link?.kind ?? '-'}${direct === undefined ? '' : direct ? ' direct' : ' relayed'}: host ${fmt(host)}; internet ${fmt(internet)}; wifi ${wifi}${signal !== undefined ? ` ${signal}%` : ''} -> ${verdict}`)
+    log(
+      `[channel] ${a ?? 'internet only'}${long === true ? ' (long)' : ''} via ${link?.kind ?? '-'}${direct === undefined ? '' : direct ? ' direct' : ' relayed'}: ` +
+        `host ${fmt(host)}; router ${fmt(gateway)}; internet ${fmt(internet)}; wifi ${wifi}${signal !== undefined ? ` ${signal}%` : ''}; ` +
+        `found ${findings.map((f) => `${f.id}${f.value ? `=${f.value}` : ''}`).join(' ') || '-'} -> ${verdict}`
+    )
     return report
+  })
+  handle(IPC.clientFixWifiPower, async (): Promise<boolean> => {
+    const ok = await fixWifiPower()
+    log(`[channel] wifi power saving on AC -> max performance: ${ok ? 'ok' : 'failed'}`)
+    return ok
   })
   handle(IPC.clientCancel, () => client.cancel())
   handle(IPC.clientReset, () => client.reset())

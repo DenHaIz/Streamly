@@ -434,7 +434,15 @@ export interface PingStats {
   spikes: number
 }
 
-export type ChannelVerdict = 'ok' | 'wifi' | 'line' | 'route' | 'relay' | 'far' | 'host_down' | 'no_internet'
+export type ChannelVerdict = 'ok' | 'wifi' | 'home' | 'line' | 'route' | 'relay' | 'far' | 'host_down' | 'no_internet'
+
+/** Что ещё нашлось на ПК при «Проверке канала» (подробности — channel.findings.<id>). */
+export interface ChannelFinding {
+  id: 'dpi' | 'booster' | 'vpnDefault' | 'wifiPower' | 'eee' | 'drops' | 'wifiScan'
+  value?: string
+  /** Можно исправить из окна проверки. */
+  fix?: 'wifiPower'
+}
 
 /** Итог «Проверки канала» у подключающегося. */
 export interface ChannelReport {
@@ -442,6 +450,8 @@ export interface ChannelReport {
   kind?: VpnKind
   host?: PingStats
   internet?: PingStats
+  /** До своего роутера (шлюза физического адаптера). */
+  gateway?: PingStats
   wifi: boolean
   /** Уровень сигнала Wi-Fi, %. */
   signal?: number
@@ -450,6 +460,9 @@ export interface ChannelReport {
   verdict: ChannelVerdict
   /** Другие сети, через которые виден этот хост (можно переключиться). */
   alternatives: VpnKind[]
+  findings?: ChannelFinding[]
+  /** Долгая проверка (2 минуты): ловит фоновый поиск сетей Wi-Fi. */
+  long?: boolean
   at: number
 }
 

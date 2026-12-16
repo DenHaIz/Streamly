@@ -111,4 +111,29 @@ describe('connection test', () => {
     expect(r2.summary).toBe('noRadmin')
     expect(r2.items.find((i) => i.id === 'radmin')?.hint).toBe('radminOrZt')
   })
+
+  it('NetBird and Tailscale hosts (0.7)', async () => {
+    const nb: NetStatus = {
+      radmin: off,
+      zerotier: off,
+      netbird: { installed: true, connected: true, ip: '100.92.1.2' },
+      tailscale: off,
+      links: [{ kind: 'netbird', ip: '100.92.1.2', prefix: 16, adapterName: 'wt0' }]
+    }
+    const r = await run(all('open'), 30, { net: nb, peer: { direct: true, online: true } }, '100.92.7.7')
+    expect(r.summary).toBe('allGood')
+    expect(r.items.find((i) => i.id === 'netbird')?.status).toBe('ok')
+    expect(r.items.find((i) => i.id === 'path')?.status).toBe('ok')
+    // Через ретранслятор и с большой задержкой: подсказки про ретранслятор, а не про Radmin.
+    const relayed = await run(all('open'), 140, { net: nb, peer: { direct: false, online: true } }, '100.92.7.7')
+    expect(relayed.items.find((i) => i.id === 'path')).toMatchObject({ status: 'warn', hint: 'relayed' })
+    expect(relayed.items.find((i) => i.id === 'ping')?.hint).toBe('highLatencyNet')
+    // Адрес Tailscale (100.64/10, но не из подсети NetBird) у игрока без Tailscale.
+    const ts = await run(all('timeout'), undefined, { net: nb }, '100.66.250.26')
+    expect(ts.summary).toBe('noRadmin')
+    expect(ts.items.find((i) => i.id === 'overlay')).toMatchObject({ status: 'fail', hint: 'overlay' })
+    // Адрес не из сетей вообще.
+    const lan = await run(all('open'), 2, { net: nb }, '192.168.1.5')
+    expect(lan.items.find((i) => i.id === 'radminAddress')).toMatchObject({ status: 'warn', hint: 'notInNetwork' })
+  })
 })

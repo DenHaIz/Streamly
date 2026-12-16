@@ -2114,7 +2114,13 @@ export class HostController extends EventEmitter {
       items.push({ id, status, hint: status === 'ok' ? undefined : hint, value })
     }
     const address = this.d.address()
-    add('radmin', address ? 'ok' : 'fail', 'radmin', this.addresses().join(', ') || undefined)
+    // Все адреса хоста с подписью сети: друг берёт адрес той сети, в которой он сам.
+    const NAMES: Record<string, string> = { radmin: 'Radmin VPN', netbird: 'NetBird', tailscale: 'Tailscale', zerotier: 'ZeroTier' }
+    const labeled = this.addresses().map((ip) => {
+      const l = this.links().find((x) => x.ip === ip)
+      return `${l ? (NAMES[l.kind] ?? l.adapterName) : 'Radmin VPN'} ${ip}`
+    })
+    add('network', address ? 'ok' : 'fail', 'noNetwork', labeled.join(', ') || undefined)
     let st: ApolloInstallStatus | undefined
     try {
       st = await this.d.installer.status()

@@ -335,19 +335,32 @@ const bridge: StreamlyBridge = {
         ]
       }
     },
-    async channelCheck(address) {
-      await wait(2500)
+    async channelCheck(address, long) {
+      await wait(long ? 4000 : 2500)
       const spiky = address?.endsWith('.99')
+      const home = address?.endsWith('.98')
       return {
         address,
         kind: address ? 'radmin' : undefined,
         host: address ? { sent: 80, lost: spiky ? 3 : 0, minMs: 24, medianMs: 31, p95Ms: spiky ? 640 : 44, maxMs: spiky ? 980 : 52, spikes: spiky ? 7 : 0 } : undefined,
         internet: { sent: 80, lost: 0, minMs: 6, medianMs: 8, p95Ms: 12, maxMs: 19, spikes: 0 },
-        wifi: false,
-        verdict: !address ? 'ok' : spiky ? 'route' : 'ok',
+        gateway: { sent: 80, lost: home ? 4 : 0, minMs: 1, medianMs: home ? 4 : 1, p95Ms: home ? 90 : 3, maxMs: home ? 310 : 5, spikes: home ? 3 : 0 },
+        wifi: !!home,
+        ...(home ? { signal: 72 } : {}),
+        verdict: !address ? 'ok' : spiky ? 'route' : home ? 'wifi' : 'ok',
         alternatives: spiky ? ['netbird'] : [],
+        findings: [
+          { id: 'dpi', value: 'winws2, WinDivert' },
+          ...(home ? [{ id: 'wifiPower' as const, value: '3', fix: 'wifiPower' as const }] : []),
+          ...(long && home ? [{ id: 'wifiScan' as const, value: '60' }] : [])
+        ],
+        ...(long ? { long: true } : {}),
         at: Date.now()
       }
+    },
+    async fixWifiPower() {
+      await wait(800)
+      return true
     },
     async connect(address) {
       const run = ++clientRun

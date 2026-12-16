@@ -4,6 +4,7 @@ import { detectNetworks, hasBroadcast, isCgnatIp, linkFor, pickAddress } from '.
 import { isAllowedPeer } from '../src/main/services/net/discovery'
 import { parseNetbirdStatus, parseTailscaleStatus, peerInfo, peerTargets } from '../src/main/services/net/vendors'
 import { channelVerdict, parseWifiSignal, pingStats, unstable } from '../src/main/services/net/channel'
+import { gatewayBad, netFindings, parseGatewayPing, parseNetInfo, wifiScanPeriod } from '../src/main/services/net/netcheck'
 import { CongestionWatch, VPN_PACKET } from '@shared/netprobe'
 import { normalizeNet } from '../src/main/settings'
 
@@ -163,6 +164,45 @@ describe('channel check (0.7)', () => {
     expect(channelVerdict({ host: pingStats(flat(120)), internet: netGood, wifi: false })).toBe('far')
     expect(channelVerdict({ host: pingStats([null, null]), internet: netGood, wifi: false })).toBe('host_down')
     expect(channelVerdict({ host: pingStats([null]), internet: pingStats([null]), wifi: false })).toBe('no_internet')
+    // Роутер: скачет уже до него — домашняя сеть или Wi-Fi; до него ровно — провайдер.
+    expect(channelVerdict({ host: bad, internet: netBad, wifi: false, homeBad: true })).toBe('home')
+    expect(channelVerdict({ host: bad, internet: netGood, wifi: true, homeBad: true })).toBe('wifi')
+    expect(channelVerdict({ host: bad, internet: netBad, wifi: true, homeBad: false })).toBe('line')
+    expect(channelVerdict({ host: good, internet: netBad, wifi: true, homeBad: false })).toBe('ok')
+  })
+
+  it('router ping, PC findings and Wi-Fi scan period (from DriveUP)', () => {
+    const gw = parseGatewayPing('g 192.168.31.1 1\r\np 2\r\np x\r\np 3\r\njunk\r\np 4', 3)
+    expect(gw).toEqual({ gateway: '192.168.31.1', wifi: true, samples: [2, null, 3] })
+    expect(parseGatewayPing('g none', 5)).toEqual({ samples: [] })
+
+    const info = parseNetInfo('warning\n{"gateway":"192.168.31.1","adapter":"Realtek","wifi":false,"drivers":["WinDivert"],"procs":["tubedpi","winws2"],"eee":"*EEE","drops":4}')!
+    expect(info).toMatchObject({ gateway: '192.168.31.1', wifi: false, drivers: ['WinDivert'], procs: ['tubedpi', 'winws2'], eee: ['*EEE'], drops: 4 })
+    expect(parseNetInfo('no json')).toBeUndefined()
+    expect(netFindings(info).map((f) => f.id)).toEqual(['dpi', 'eee', 'drops'])
+    expect(netFindings(info)[0].value).toBe('tubedpi, winws2, WinDivert')
+    const wifi = parseNetInfo('{"wifi":true,"drivers":[],"procs":["cfosspeed"],"vpnDefault":"Cloudflare WARP","wifiPowerAc":3,"eee":[]}')!
+    expect(netFindings(wifi, { scanPeriodSec: 60 })).toEqual([
+      { id: 'booster', value: 'cfosspeed' },
+      { id: 'vpnDefault', value: 'Cloudflare WARP' },
+      { id: 'wifiPower', value: '3', fix: 'wifiPower' },
+      { id: 'wifiScan', value: '60' }
+    ])
+    expect(netFindings(parseNetInfo('{"wifi":true,"drivers":[],"procs":[],"wifiPowerAc":0,"eee":[],"drops":1}'))).toEqual([])
+
+    // Роутер на кабеле: ровно 1 мс — в порядке; три ответа по 40 мс — уже плохо.
+    const steady = flat(1)
+    expect(gatewayBad(pingStats(steady), steady, false)).toBe(false)
+    const jumpy = [...flat(1, 77), 40, 45, 50]
+    expect(gatewayBad(pingStats(jumpy), jumpy, false)).toBe(true)
+    const lossy = [...flat(2, 76), null, null, null, null]
+    expect(gatewayBad(pingStats(lossy), lossy, true)).toBe(true)
+
+    // Поиск сетей каждые 30 с: скачок раз в 120 замеров по 250 мс.
+    const scan = Array.from({ length: 480 }, (_, i) => (i % 120 === 10 ? 180 : i % 120 === 11 ? 150 : 3))
+    expect(wifiScanPeriod(scan, 250)).toBe(30)
+    const random = Array.from({ length: 480 }, (_, i) => ([20, 70, 300, 310, 460].includes(i) ? 200 : 3))
+    expect(wifiScanPeriod(random, 250)).toBeUndefined()
   })
 
   it('Wi-Fi signal from netsh in any language', () => {

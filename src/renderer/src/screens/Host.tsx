@@ -366,12 +366,12 @@ function Dashboard({ host }: { host: HostState }) {
         <motion.div variants={riseIn} className="card card-pad address-card">
           <div className="section-title">{t('host.yourAddress')}</div>
           {host.addresses && host.addresses.length > 1 ? (
-            // Хост и в Radmin, и в ZeroTier: друг берёт адрес той сети, в которой он сам.
+            // Хост в нескольких сетях: друг берёт адрес той сети, в которой он сам.
             <div style={{ display: 'grid', gap: 8 }}>
               {host.addresses.map((a) => (
                 <div key={a.ip}>
                   <div className="faint" style={{ fontSize: 'var(--fs-xs)', marginBottom: 4 }}>
-                    {a.kind === 'zerotier' ? 'ZeroTier' : 'Radmin VPN'}
+                    {t(`settings.netNames.${a.kind}`)}
                   </div>
                   <CopyAddress address={a.ip} />
                 </div>

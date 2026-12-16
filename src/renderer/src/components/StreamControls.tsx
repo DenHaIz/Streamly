@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { Activity, Eye, EyeOff, Gamepad2, Hand, Headphones, Keyboard, Lock, Mouse, RotateCw, TriangleAlert, Volume1, Volume2, VolumeX, Wand2 } from 'lucide-react'
+import { Activity, Eye, Radar, EyeOff, Gamepad2, Hand, Headphones, Keyboard, Lock, Mouse, RotateCw, TriangleAlert, Volume1, Volume2, VolumeX, Wand2 } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { NO_INPUT, type InputPerms } from '@shared/perms'
@@ -9,6 +9,7 @@ import { useApp } from '@/store/app'
 import { api } from '@/lib/bridge'
 import { currentPreset, PRESETS, type Preset } from '@/lib/quality'
 import { Button, Collapse, Segmented, Slider, spring, Switch } from '@/components/ui'
+import { ChannelCheckModal } from '@/components/ChannelCheck'
 
 /**
  * Управление трансляцией у игрока: громкость, Discord хоста, свой ввод, качество.
@@ -390,9 +391,12 @@ export function StreamStats({ withMoonlight }: { withMoonlight?: boolean }) {
       mode: s.client.mode,
       via: s.client.via,
       viaDirect: s.client.viaDirect,
-      pingSpikes: s.client.pingSpikes
+      pingSpikes: s.client.pingSpikes,
+      hostAddress: s.client.host?.address
     }))
   )
+  const hostAddress = c.hostAddress
+  const [check, setCheck] = useState(false)
   const enc = c.policy?.encoder
   const items: { label: string; value: string; tone?: 'warn' | 'ok' }[] = [
     {
@@ -441,12 +445,20 @@ export function StreamStats({ withMoonlight }: { withMoonlight?: boolean }) {
         <div className="sc-title">
           <Activity size={14} /> {t('stats.title')}
         </div>
-        {withMoonlight && (
-          <Button size="sm" variant="ghost" onClick={() => void api().overlay.toggleStats()} title={t('stats.moonlightHint')}>
-            {t('stats.moonlight')}
-          </Button>
-        )}
+        <div className="sc-head-actions">
+          {hostAddress && (
+            <Button size="sm" variant="ghost" icon={<Radar size={14} />} onClick={() => setCheck(true)} title={t('settings.channelTip')}>
+              {t('settings.channel')}
+            </Button>
+          )}
+          {withMoonlight && (
+            <Button size="sm" variant="ghost" onClick={() => void api().overlay.toggleStats()} title={t('stats.moonlightHint')}>
+              {t('stats.moonlight')}
+            </Button>
+          )}
+        </div>
       </div>
+      <ChannelCheckModal open={check} address={hostAddress} onClose={() => setCheck(false)} />
       <div className="stats-grid">
         {items.map((i) => (
           <div key={i.label} className="stat">

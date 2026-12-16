@@ -137,7 +137,9 @@ export interface StreamlyBridge {
     /** Проверка связи с хостом по адресу: Radmin, ping, порты Streamly и Apollo. */
     diagnose(address: string): Promise<CheckReport>
     /** «Проверка канала»: 20 с пинга хоста и интернета одновременно, Wi-Fi и вывод. Без адреса — только интернет и Wi-Fi. */
-    channelCheck(address?: string): Promise<ChannelReport>
+    channelCheck(address?: string, long?: boolean): Promise<ChannelReport>
+    /** Энергосбережение Wi-Fi от сети → «Максимальная производительность». */
+    fixWifiPower(): Promise<boolean>
     cancel(): Promise<void>
     reset(): Promise<void>
     /** Выключить себе (true) или вернуть клавиатуру, мышь, геймпад. */
@@ -227,6 +229,7 @@ export const IPC = {
   clientConnect: 'client:connect',
   clientDiagnose: 'client:diagnose',
   clientChannelCheck: 'client:channelCheck',
+  clientFixWifiPower: 'client:fixWifiPower',
   clientCancel: 'client:cancel',
   clientReset: 'client:reset',
   clientSetSelfOff: 'client:setSelfOff',

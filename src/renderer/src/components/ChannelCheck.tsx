@@ -1,17 +1,19 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { Activity, CheckCircle2, Globe, RotateCcw, Server, TriangleAlert, Wifi } from 'lucide-react'
+import { Activity, CheckCircle2, Globe, Info, Router, RotateCcw, Server, Timer, TriangleAlert, Wifi, Wrench } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { ChannelReport, ChannelVerdict, PingStats } from '@shared/types'
+import type { ChannelFinding, ChannelReport, ChannelVerdict, PingStats } from '@shared/types'
 import { api } from '@/lib/bridge'
 import { Button, Modal } from '@/components/ui'
 
-/** Длительность проверки в основном процессе (80 пингов по 250 мс). */
+/** Длительность проверки в основном процессе (80 пингов по 250 мс; долгая — 480). */
 const CHECK_SECONDS = 20
+const LONG_SECONDS = 120
 
 const TONE: Record<ChannelVerdict, 'success' | 'warning' | 'danger'> = {
   ok: 'success',
   wifi: 'warning',
+  home: 'warning',
   line: 'warning',
   route: 'warning',
   relay: 'warning',
@@ -25,20 +27,26 @@ export function ChannelCheckModal({ open, address, onClose }: { open: boolean; a
   const { t } = useTranslation()
   const [report, setReport] = useState<ChannelReport | null>(null)
   const [left, setLeft] = useState(0)
+  const [seconds, setSeconds] = useState(CHECK_SECONDS)
   const run = useRef(0)
 
-  const start = useCallback(() => {
-    const id = ++run.current
-    setReport(null)
-    setLeft(CHECK_SECONDS)
-    const began = Date.now()
-    const tick = window.setInterval(() => setLeft(Math.max(0, CHECK_SECONDS - Math.floor((Date.now() - began) / 1000))), 500)
-    void api()
-      .client.channelCheck(address)
-      .then((r) => id === run.current && setReport(r))
-      .catch(() => id === run.current && setReport({ wifi: false, verdict: 'no_internet', alternatives: [], at: Date.now() }))
-      .finally(() => window.clearInterval(tick))
-  }, [address])
+  const start = useCallback(
+    (long = false) => {
+      const id = ++run.current
+      const total = long ? LONG_SECONDS : CHECK_SECONDS
+      setReport(null)
+      setSeconds(total)
+      setLeft(total)
+      const began = Date.now()
+      const tick = window.setInterval(() => setLeft(Math.max(0, total - Math.floor((Date.now() - began) / 1000))), 500)
+      void api()
+        .client.channelCheck(address, long)
+        .then((r) => id === run.current && setReport(r))
+        .catch(() => id === run.current && setReport({ wifi: false, verdict: 'no_internet', alternatives: [], at: Date.now() }))
+        .finally(() => window.clearInterval(tick))
+    },
+    [address]
+  )
 
   useEffect(() => {
     if (open) start()
@@ -64,7 +72,7 @@ export function ChannelCheckModal({ open, address, onClose }: { open: boolean; a
               <div>
                 <div className="channel-verdict-title">{t('channel.running', { target: address ?? t('channel.internet'), left })}</div>
                 <div className="progress">
-                  <motion.div className="progress-bar" initial={{ width: '0%' }} animate={{ width: '100%' }} transition={{ duration: CHECK_SECONDS, ease: 'linear' }} />
+                  <motion.div className="progress-bar" initial={{ width: '0%' }} animate={{ width: '100%' }} transition={{ duration: seconds, ease: 'linear' }} />
                 </div>
               </div>
             </motion.div>
@@ -83,7 +91,16 @@ export function ChannelCheckModal({ open, address, onClose }: { open: boolean; a
         {report && (
           <div className="channel-grid">
             {address && <StatsCard icon={<Server size={16} />} title={t('channel.host')} s={report.host} />}
+            {report.gateway && <StatsCard icon={<Router size={16} />} title={t('channel.router')} s={report.gateway} />}
             <StatsCard icon={<Globe size={16} />} title={t('channel.net')} s={report.internet} />
+          </div>
+        )}
+
+        {report && !!report.findings?.length && (
+          <div className="channel-findings">
+            {report.findings.map((f) => (
+              <FindingRow key={f.id} f={f} />
+            ))}
           </div>
         )}
 
@@ -104,9 +121,14 @@ export function ChannelCheckModal({ open, address, onClose }: { open: boolean; a
         )}
 
         <div className="modal-actions">
-          <Button variant="ghost" icon={<RotateCcw size={16} />} disabled={running} onClick={start}>
+          <Button variant="ghost" icon={<RotateCcw size={16} />} disabled={running} onClick={() => start(false)}>
             {t('channel.again')}
           </Button>
+          {report?.wifi && !report.long && (
+            <Button variant="ghost" icon={<Timer size={16} />} title={t('channel.longTip')} onClick={() => start(true)}>
+              {t('channel.long')}
+            </Button>
+          )}
           <div className="spacer" />
           <Button variant="primary" onClick={onClose}>
             {t('channel.close')}
@@ -114,6 +136,34 @@ export function ChannelCheckModal({ open, address, onClose }: { open: boolean; a
         </div>
       </div>
     </Modal>
+  )
+}
+
+/** Строка «что ещё нашлось»: перехватчики трафика, VPN, энергосбережение, обрывы; у некоторых — кнопка исправления. */
+function FindingRow({ f }: { f: ChannelFinding }) {
+  const { t } = useTranslation()
+  const [fix, setFix] = useState<'idle' | 'busy' | 'done' | 'failed'>('idle')
+  const warn = f.id !== 'dpi' && f.id !== 'booster'
+  const apply = (): void => {
+    setFix('busy')
+    void api()
+      .client.fixWifiPower()
+      .then((ok) => setFix(ok ? 'done' : 'failed'))
+      .catch(() => setFix('failed'))
+  }
+  return (
+    <div className={`channel-finding ${warn ? 'warn' : ''}`}>
+      {warn ? <TriangleAlert size={16} /> : <Info size={16} />}
+      <div className="channel-finding-text">
+        <div className="channel-finding-title">{t(`channel.findings.${f.id}.title`, { value: f.value })}</div>
+        <div className="channel-finding-sub">{fix === 'done' ? t('channel.fixed') : fix === 'failed' ? t('channel.fixFailed') : t(`channel.findings.${f.id}.text`, { value: f.value })}</div>
+      </div>
+      {f.fix && fix !== 'done' && (
+        <Button size="sm" variant="ghost" icon={<Wrench size={14} />} disabled={fix === 'busy'} onClick={apply}>
+          {t('channel.fix')}
+        </Button>
+      )}
+    </div>
   )
 }
 

@@ -52,7 +52,7 @@ export function InviteModal() {
           <p className="muted" style={{ margin: '0 0 6px' }}>
             {invite.address}
           </p>
-          <p className="faint" style={{ fontSize: 12.5, margin: '0 0 18px' }}>
+          <p className="faint" style={{ fontSize: 'var(--fs-sm)', margin: '0 0 18px' }}>
             {invite.code ? t('invite.noApproval') : t('invite.withApproval')}
           </p>
           <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>

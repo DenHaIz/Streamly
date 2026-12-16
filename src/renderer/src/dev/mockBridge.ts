@@ -135,8 +135,11 @@ const bridge: StreamlyBridge = {
       stream: { ...settings.stream, ...(patch.stream ?? {}) },
       host: { ...settings.host, ...(patch.host ?? {}), defaultPerms: { ...settings.host.defaultPerms, ...(patch.host?.defaultPerms ?? {}) } },
       hotkeys: { ...settings.hotkeys, ...(patch.hotkeys ?? {}) },
-      updates: { ...settings.updates, ...(patch.updates ?? {}) }
+      updates: { ...settings.updates, ...(patch.updates ?? {}) },
+      net: { ...settings.net, ...(patch.net ?? {}) }
     } as Settings
+    for (const k of ['radmin', 'zerotier', 'netbird', 'tailscale'] as const) net[k] = { ...net[k], disabled: settings.net.disabled.includes(k) || undefined }
+    emit('net', { ...net })
     setHost({ maxPlayers: settings.host.maxPlayers })
     emit('settings', settings)
     return settings
@@ -337,7 +340,7 @@ const bridge: StreamlyBridge = {
       const spiky = address?.endsWith('.99')
       return {
         address,
-        kind: 'radmin',
+        kind: address ? 'radmin' : undefined,
         host: address ? { sent: 80, lost: spiky ? 3 : 0, minMs: 24, medianMs: 31, p95Ms: spiky ? 640 : 44, maxMs: spiky ? 980 : 52, spikes: spiky ? 7 : 0 } : undefined,
         internet: { sent: 80, lost: 0, minMs: 6, medianMs: 8, p95Ms: 12, maxMs: 19, spikes: 0 },
         wifi: false,
@@ -358,7 +361,7 @@ const bridge: StreamlyBridge = {
           error: undefined,
           perms: settings.host.defaultPerms,
           rttMs: 24,
-          policy: { hostAudio: true, maxBitrateKbps: 20000, hostWidth: 1920, hostHeight: 1080, hostFps: 60 }
+          policy: { hostAudio: true, maxBitrateKbps: 20000, hostWidth: 1920, hostHeight: 1080, hostFps: 60, mode: 'stable' }
         })
         await wait(phase === 'waitingApproval' ? 2500 : 1300)
       }

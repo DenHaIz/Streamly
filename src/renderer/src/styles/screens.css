@@ -10,7 +10,7 @@
 }
 
 .error-detail {
-  font-size: 12px;
+  font-size: var(--fs-xs);
   font-family: ui-monospace, Consolas, monospace;
   max-height: 80px;
   overflow: auto;
@@ -263,7 +263,7 @@
   border-radius: 9px;
   display: grid;
   place-items: center;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   font-weight: 700;
   background: var(--surface-2);
   border: 1px solid var(--border);
@@ -480,7 +480,7 @@
   background: var(--surface-2);
   color: var(--text-muted);
   font-weight: 560;
-  font-size: 13px;
+  font-size: var(--fs-sm);
   transition: background-color 0.3s var(--ease), color 0.3s var(--ease), border-color 0.3s var(--ease);
 }
 
@@ -495,7 +495,7 @@
   gap: 4px;
   height: 64px;
   padding: 8px 4px 6px;
-  font-size: 12px;
+  font-size: var(--fs-xs);
 }
 
 .player .perm .perm-led {
@@ -762,7 +762,7 @@
   background: none;
   padding: 2px 0;
   color: var(--text-faint);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   font-weight: 600;
 }
 
@@ -812,7 +812,7 @@ pre.error-detail {
 }
 
 .diag-target {
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   margin-bottom: 10px;
 }
 
@@ -879,13 +879,13 @@ pre.error-detail {
 }
 
 .diag-value {
-  font-size: 12px;
+  font-size: var(--fs-xs);
   font-weight: 500;
 }
 
 .diag-hint {
   margin-top: 3px;
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   color: var(--text-muted);
   user-select: text;
 }
@@ -916,7 +916,7 @@ pre.error-detail {
   gap: 10px;
   padding: 12px 14px;
   border-radius: 16px;
-  font-size: 13px;
+  font-size: var(--fs-sm);
   color: var(--text-muted);
 }
 
@@ -928,7 +928,7 @@ pre.error-detail {
   display: grid;
   place-items: center;
   font-weight: 700;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   background: var(--accent-soft);
   color: var(--accent-text);
 }
@@ -941,7 +941,7 @@ pre.error-detail {
 
 .upload-note {
   margin-top: 10px;
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   color: var(--text-faint);
   display: flex;
   align-items: center;
@@ -963,7 +963,7 @@ pre.error-detail {
 }
 
 .preset-hint {
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   color: var(--text-faint);
   margin-top: 6px;
 }
@@ -1050,7 +1050,7 @@ pre.error-detail {
 }
 
 .sc-hint {
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   color: var(--text-faint);
 }
 
@@ -1095,7 +1095,7 @@ pre.error-detail {
 
 .sc-warning span {
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 
 .perm:disabled {
@@ -1122,7 +1122,7 @@ pre.error-detail {
 
 .pill.tag {
   height: 20px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   gap: 4px;
   padding: 0 8px;
 }
@@ -1133,7 +1133,7 @@ pre.error-detail {
 }
 
 .info-note {
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   color: var(--text-muted);
   background: var(--surface-2);
   border-radius: var(--radius-sm);
@@ -1206,7 +1206,7 @@ pre.error-detail {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   color: var(--text-faint);
 }
 
@@ -1261,7 +1261,7 @@ html.overlay-mode body {
   display: flex;
   align-items: center;
   gap: 5px;
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   color: var(--text-faint);
   font-variant-numeric: tabular-nums;
 }
@@ -1292,7 +1292,7 @@ html.overlay-mode body {
 .overlay-tip {
   margin-top: 10px;
   text-align: center;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   color: var(--text-faint);
 }
 
@@ -1315,7 +1315,7 @@ html.overlay-mode body {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   color: var(--text-muted);
   font-weight: 560;
 }
@@ -1345,13 +1345,13 @@ html.overlay-mode body {
 }
 
 .stat-label {
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   color: var(--text-faint);
 }
 
 .stat-value {
   font-weight: 600;
-  font-size: 13px;
+  font-size: var(--fs-sm);
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
@@ -1378,7 +1378,7 @@ html.overlay-mode body {
   border-radius: var(--radius-sm);
   color: var(--accent-text);
   background: var(--accent-soft);
-  font-size: 13px;
+  font-size: var(--fs-sm);
   overflow: hidden;
 }
 
@@ -1462,7 +1462,7 @@ html.overlay-mode body {
   background: var(--surface);
   color: var(--text-muted);
   font-weight: 560;
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 
 .advanced-card {
@@ -1562,7 +1562,7 @@ html.overlay-mode body {
   padding: 10px 12px;
   border-radius: 10px;
   background: var(--surface-2);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   color: var(--text-muted);
   white-space: pre-wrap;
   max-height: 220px;
@@ -1605,7 +1605,7 @@ html.overlay-mode body {
 
 .update-side .update-actions .faint {
   max-width: 240px;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   text-align: right;
 }
 
@@ -1676,7 +1676,7 @@ html.overlay-mode body {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 
 .pads-list li.you {
@@ -1774,7 +1774,7 @@ html.notify-mode body {
 
 .notify-title {
   font-weight: 650;
-  font-size: 13.5px;
+  font-size: var(--fs-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1785,14 +1785,14 @@ html.notify-mode body {
   align-items: center;
   gap: 4px;
   margin-top: 3px;
-  font-size: 11.5px;
+  font-size: var(--fs-xs);
   color: var(--text-faint);
 }
 
 .notify-keys .kbd {
   height: 18px;
   padding: 0 5px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 
 .notify-buttons {
@@ -1807,7 +1807,7 @@ html.notify-mode body {
 
 /* ---------- Горячие клавиши ---------- */
 .hotkeys-hint {
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   line-height: 1.5;
   margin-bottom: 4px;
 }
@@ -1854,7 +1854,7 @@ html.notify-mode body {
 
 .hotkey-error {
   max-width: 260px;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   color: var(--warning-text);
   text-align: right;
 }
@@ -1876,14 +1876,14 @@ html.notify-mode body {
 /* Плашка: ник и действие отдельными строками, подсказки клавиш не рвутся посередине. */
 .notify-name {
   font-weight: 650;
-  font-size: 13.5px;
+  font-size: var(--fs-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .notify-what {
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   color: var(--text-muted);
 }
 
@@ -1904,14 +1904,14 @@ html.notify-mode body {
   border-radius: 12px;
   background: var(--surface-solid);
   color: var(--text-muted);
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   text-align: center;
   box-shadow: var(--shadow);
 }
 
 /* ---------- Геймпады (настройки трансляции) ---------- */
 .pads-hint {
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   line-height: 1.5;
   margin-bottom: 8px;
 }
@@ -2003,12 +2003,12 @@ html.notify-mode body {
 }
 
 .pad-step-count {
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   margin-bottom: 6px;
 }
 
 .pad-prompt-sub {
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   margin-top: 8px;
 }
 
@@ -2040,4 +2040,253 @@ html.notify-mode body {
     width: 100%;
     justify-content: flex-end;
   }
+}
+
+/* ---------- Настройки: единые отступы ---------- */
+/*
+ * Карточка: 20 px по краям. Строки сами дают 12 px сверху и снизу, поэтому снизу у карточки 8 px
+ * (12 + 8 = 20), а заголовок раздела отстоит от первой строки на 4 px (4 + 12 = 16).
+ */
+.settings-stack > .card-pad,
+.settings-stack > .collapse > .card-pad {
+  padding: var(--space-xl) var(--space-xl) var(--space-s);
+}
+
+.settings-stack .card-pad > .section-title {
+  margin-bottom: var(--space-xs);
+}
+
+.settings-stack .card-pad > .row:first-child {
+  padding-top: 0;
+  min-height: 48px;
+}
+
+/* Последним в карточке идёт не строка (текст, кнопки): добираем нижний отступ до 20 px. */
+.settings-stack .card-pad > :not(.row):not(.collapse):not(.section-title):last-child {
+  margin-bottom: var(--space-m);
+}
+
+.card-text {
+  margin: var(--space-s) 0 var(--space-m);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+
+.card-foot {
+  margin-top: var(--space-m);
+}
+
+.subsection {
+  padding-top: var(--space-l);
+}
+
+.subsection > .section-title {
+  margin-bottom: var(--space-xs);
+}
+
+/* Длинные переключатели (режимы): название сверху, кнопки на всю ширину. */
+.row-stacked {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-s);
+}
+
+.row-stacked .segmented {
+  display: flex;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.row-stacked .segmented button {
+  flex: 1 1 0;
+  justify-content: center;
+  min-width: 0;
+  padding: 0 var(--space-s);
+}
+
+.settings-stack .info-note {
+  margin: var(--space-xs) 0 var(--space-m);
+}
+
+.disclosure {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-s);
+  margin: var(--space-m) 0 var(--space-m);
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent-text);
+  font-weight: 560;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.disclosure svg {
+  transition: transform 0.25s var(--ease);
+}
+
+.steps {
+  margin: 0 0 var(--space-m);
+  padding-left: var(--space-xl);
+  display: grid;
+  gap: var(--space-s);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+}
+
+.steps + .row-buttons {
+  margin-bottom: var(--space-m);
+}
+
+.about-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-l);
+  margin-bottom: var(--space-s);
+}
+
+.about-name {
+  font-weight: 700;
+  font-size: 18px;
+}
+
+/* ---------- Проверка канала ---------- */
+.modal:has(.channel) {
+  width: min(560px, 100%);
+}
+
+.modal-title {
+  margin: 0;
+  font-size: 18px;
+}
+
+.modal-sub {
+  margin-top: var(--space-xs);
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+
+.modal-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+  margin-top: var(--space-xl);
+}
+
+.channel-verdict {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-m);
+  margin-top: var(--space-l);
+  padding: var(--space-m) var(--space-l);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+
+.channel-verdict > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.channel-verdict.success {
+  background: var(--success-soft);
+  color: var(--success-text);
+}
+
+.channel-verdict.warning {
+  background: var(--warning-soft);
+  color: var(--warning-text);
+}
+
+.channel-verdict.danger {
+  background: var(--danger-soft);
+  color: var(--danger-text);
+}
+
+.channel-verdict.accent {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  align-items: center;
+}
+
+.channel-verdict-title {
+  font-weight: 650;
+}
+
+.channel-verdict-text {
+  margin-top: var(--space-xs);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+
+.progress {
+  height: 4px;
+  margin-top: var(--space-s);
+  border-radius: 99px;
+  background: var(--border-strong);
+  overflow: hidden;
+}
+
+.progress-bar {
+  height: 100%;
+  background: var(--accent-grad);
+}
+
+.channel-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--space-m);
+  margin-top: var(--space-l);
+}
+
+.channel-card {
+  padding: var(--space-m) var(--space-l);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.channel-card-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+  font-weight: 600;
+  margin-bottom: var(--space-s);
+}
+
+.channel-stats {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: var(--space-xs) var(--space-m);
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+
+.channel-stats dt {
+  color: var(--text-muted);
+}
+
+.channel-stats dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.channel-stats dd.bad {
+  color: var(--danger-text);
+}
+
+.channel-none {
+  color: var(--text-muted);
+}
+
+.channel-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-s);
+  margin-top: var(--space-l);
 }

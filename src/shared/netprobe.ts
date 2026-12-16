@@ -1,6 +1,7 @@
 // Замер канала по UDP, слежение за перегрузкой во время игры и выбор кодека: чистая логика без сокетов
 // (общая для хоста, клиента и тестов). Сокеты и формат пакетов — в src/main/services/net/probe.ts.
 import type { Codec, HostEncoder, NetMemoryEntry, StreamPriority } from './types'
+import { CLIENT_TUNING, STREAM_MODES } from './modes'
 
 /**
  * Пакет замера по размеру как видеопакет Moonlight через Radmin: для «удалённого» IPv4 Moonlight всегда
@@ -147,7 +148,7 @@ export function probeOutcome(steps: StepResult[]): ProbeOutcome | null {
 }
 
 /** Доля канала под видео в зависимости от приоритета: чем больше запас, тем короче очередь и ниже задержка. */
-export const PRIORITY_SHARE: Record<StreamPriority, number> = { latency: 0.7, balanced: 0.8, quality: 0.9 }
+export const PRIORITY_SHARE: Record<StreamPriority, number> = Object.fromEntries(STREAM_MODES.map((m) => [m, CLIENT_TUNING[m].share])) as Record<StreamPriority, number>
 export const MIN_BITRATE = 2500
 
 /** Битрейт видео по каналу: доля канала минус избыточные пакеты (FEC) и звук, кратно 500 кбит/с. */
@@ -281,7 +282,7 @@ export function chooseCodec(o: { setting: Codec; host?: HostEncoder; client?: De
   if (o.setting !== 'auto' || !o.host || !o.client || o.yuv444) return o.setting
   // Кодирование на процессоре: H.264 заметно быстрее HEVC и AV1.
   if (o.host.vendor === 'software') return 'H.264'
-  if (o.priority === 'quality' && o.host.av1 && o.client.av1) return 'AV1'
+  if (CLIENT_TUNING[o.priority].av1 && o.host.av1 && o.client.av1) return 'AV1'
   if (o.host.hevc && o.client.hevc) return 'HEVC'
   return 'auto'
 }

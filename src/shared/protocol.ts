@@ -1,6 +1,7 @@
 // Протокол Streamly между клиентом и хостом: JSON-сообщения поверх WebSocket.
 import type { InputPerms } from './perms'
 import type { Invite, StreamPolicy } from './types'
+import { isMode } from './modes'
 
 export const PROTOCOL_VERSION = 1
 export const SIGNALING_PORT = 47900
@@ -183,6 +184,8 @@ const isPolicy = (v: unknown): v is StreamPolicy => {
   if (!v || typeof v !== 'object') return false
   const p = v as Record<string, unknown>
   if (p.fecPercent !== undefined && !int(p.fecPercent, 0, 100)) return false
+  // Неизвестный режим (хост новее) не повод отвергать условия: просто без режима.
+  if (p.mode !== undefined && !isMode(p.mode)) delete p.mode
   if (p.encoder !== undefined) {
     const e = p.encoder as Record<string, unknown> | null
     if (!e || typeof e !== 'object' || !['nvenc', 'amdvce', 'quicksync', 'software', 'other'].includes(e.vendor as string)) return false

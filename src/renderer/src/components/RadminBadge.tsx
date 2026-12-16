@@ -106,7 +106,7 @@ export function RadminHelp({ onDone, compact }: { onDone?: () => void; compact?:
       </ol>
       <div style={{ margin: '0 0 18px', padding: '12px 14px', borderRadius: 12, background: 'var(--surface-2)' }}>
         <div style={{ fontWeight: 600, marginBottom: 4 }}>{t('zerotier.title')}</div>
-        <div className="muted" style={{ fontSize: 13 }}>
+        <div className="muted" style={{ fontSize: 'var(--fs-sm)' }}>
           {t('zerotier.text')}
         </div>
       </div>

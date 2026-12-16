@@ -11,7 +11,10 @@ export type CaptureKeys = 'never' | 'fullscreen' | 'always'
  * Отклик или качество: доля замеренного канала под видео (меньше — короче очередь в сети и ниже задержка),
  * выравнивание кадров в Moonlight и выбор кодека AV1.
  */
-export type StreamPriority = 'latency' | 'balanced' | 'quality'
+/** Режим трансляции: стабильность, баланс, отклик или качество (см. shared/modes.ts). */
+export type StreamPriority = 'stable' | 'balanced' | 'latency' | 'quality'
+/** Режим у игрока: «auto» — как у хоста. */
+export type ClientPriority = 'auto' | StreamPriority
 
 export interface StreamSettings {
   resolution: Resolution
@@ -34,8 +37,8 @@ export interface StreamSettings {
   muteHostChat: boolean
   /** Автоподбор качества: замер канала перед стартом и снижение при плохой связи. */
   autoQuality: boolean
-  /** Отклик ↔ качество (см. StreamPriority). */
-  priority: StreamPriority
+  /** Режим трансляции у игрока; «auto» — как выбрал хост (см. shared/modes.ts). */
+  priority: ClientPriority
   /** HDR (нужно включить HDR в Windows на обоих ПК). */
   hdr: boolean
   /** Цвет 4:4:4: чёткий текст, но больше трафика и нужна поддержка с обеих сторон. */
@@ -72,10 +75,11 @@ export interface PadRawState {
 /** Какой монитор хоста транслировать: основной, виртуальный или конкретный (id устройства Apollo). */
 export type HostDisplayChoice = 'primary' | 'virtual' | string
 
-export type LossProtection = 'normal' | 'high'
+/** «auto» — по режиму хоста; иначе 10 / 20 / 30% избыточных пакетов. */
+export type LossProtection = 'auto' | 'low' | 'normal' | 'high'
 
 /** Баланс кодирования: задержка или качество картинки при том же битрейте. */
-export type EncoderPreset = 'latency' | 'balanced' | 'quality' | 'custom'
+export type EncoderPreset = 'auto' | 'latency' | 'balanced' | 'quality' | 'custom'
 
 /**
  * Ручная настройка кодировщика (EncoderPreset = 'custom'). Apollo берёт параметры того кодировщика,
@@ -98,6 +102,8 @@ export interface EncoderCustom {
 }
 
 export interface HostSettings {
+  /** Режим трансляции: меняет FEC, кодировщик, потолок битрейта и подстройку игроков (shared/modes.ts). */
+  mode: StreamPriority
   maxPlayers: number
   defaultPerms: InputPerms
   display: HostDisplayChoice
@@ -141,6 +147,8 @@ export interface StreamPolicy {
   encoder?: HostEncoder
   /** Доля избыточных пакетов (FEC) у хоста, % (для расчёта битрейта по каналу). */
   fecPercent?: number
+  /** Режим трансляции хоста (с 0.7): игроки с «Как у хоста» подстраиваются под него. */
+  mode?: StreamPriority
 }
 
 export type EncoderVendor = 'nvenc' | 'amdvce' | 'quicksync' | 'software' | 'other'
@@ -275,7 +283,7 @@ export interface UpdateState {
 
 export type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? (T[K] extends unknown[] ? T[K] : DeepPartial<T[K]>) : T[K] }
 
-export const SETTINGS_SCHEMA = 6
+export const SETTINGS_SCHEMA = 7
 
 export const DEFAULT_SETTINGS: Omit<Settings, 'deviceId' | 'nickname' | 'language'> = {
   schema: SETTINGS_SCHEMA,
@@ -300,7 +308,8 @@ export const DEFAULT_SETTINGS: Omit<Settings, 'deviceId' | 'nickname' | 'languag
     muteHostChat: true,
     // С 0.6.1 по умолчанию: замер канала по UDP, слежение за перегрузкой, память о канале до хоста.
     autoQuality: true,
-    priority: 'balanced',
+    // Как у хоста: хост решает, что важнее — стабильность, отклик или качество.
+    priority: 'auto',
     hdr: false,
     yuv444: false,
     // Steam Input и DS4Windows у игрока показывают геймпад дважды: у хоста появлялось два. Один на ПК — частый случай.
@@ -308,6 +317,7 @@ export const DEFAULT_SETTINGS: Omit<Settings, 'deviceId' | 'nickname' | 'languag
     padMappings: {}
   },
   host: {
+    mode: 'balanced',
     maxPlayers: 4,
     defaultPerms: { keyboard: true, mouse: true, gamepad: true },
     display: 'primary',
@@ -316,9 +326,10 @@ export const DEFAULT_SETTINGS: Omit<Settings, 'deviceId' | 'nickname' | 'languag
     keepHostAudio: true,
     chatRouting: true,
     // Обычная (20%, как у Apollo по умолчанию и в 0.1): «высокая» добавляет трафика, а Radmin его не прощает.
-    lossProtection: 'normal',
-    // Минимальная задержка (NVENC P1) — умолчание Apollo, как в 0.1, которая шла без рывков.
-    encoderPreset: 'latency',
+    // По режиму: «Баланс» — 20%, как у Apollo по умолчанию и в 0.1.
+    lossProtection: 'auto',
+    // По режиму: «Баланс» — NVENC P1, умолчание Apollo, как в 0.1, которая шла без рывков.
+    encoderPreset: 'auto',
     // Ручная настройка начинается со значений «Баланса» (под RTX: P3, двухпроходное в четверть разрешения).
     encoderCustom: {
       nvPreset: 3,
@@ -574,6 +585,8 @@ export type ClientPhase =
 
 export interface ClientState {
   phase: ClientPhase
+  /** Режим трансляции, по которому подстроен поток (свой или хоста). */
+  mode?: StreamPriority
   host?: { address: string; name: string }
   error?: ErrorCode
   errorDetail?: string

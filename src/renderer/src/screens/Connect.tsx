@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { ArrowRight, Check, Clock, MonitorPlay, PlugZap, RefreshCw, Search, TriangleAlert, Unplug, X, Stethoscope } from 'lucide-react'
+import { Activity, ArrowRight, Check, Clock, MonitorPlay, PlugZap, RefreshCw, Search, TriangleAlert, Unplug, X, Stethoscope } from 'lucide-react'
+import { ChannelCheckModal } from '@/components/ChannelCheck'
 import { useEffect, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ClientState, DiscoveredHost, ErrorCode } from '@shared/types'
@@ -61,6 +62,7 @@ function HostList() {
   const hosts = useApp((s) => s.hosts)
   const [searching, setSearching] = useState(false)
   const [manual, setManual] = useState('')
+  const [channel, setChannel] = useState(false)
 
   const discover = async (visible: boolean): Promise<void> => {
     if (visible) setSearching(true)
@@ -106,7 +108,7 @@ function HostList() {
               {searching ? t('connect.searching') : hosts.some((h) => h.online) ? t('connect.found') : t('connect.nothing')}
             </motion.div>
           </AnimatePresence>
-          {!searching && !hosts.some((h) => h.online) && <div className="faint" style={{ fontSize: 12.5, marginTop: 2 }}>{t('connect.nothingHint')}</div>}
+          {!searching && !hosts.some((h) => h.online) && <div className="faint" style={{ fontSize: 'var(--fs-sm)', marginTop: 2 }}>{t('connect.nothingHint')}</div>}
         </div>
       </div>
 
@@ -133,10 +135,14 @@ function HostList() {
         >
           {t('connect.check')}
         </Button>
+        <Button type="button" variant="ghost" disabled={!isIp(manual.trim())} icon={<Activity size={16} />} style={{ alignSelf: 'flex-end' }} onClick={() => setChannel(true)}>
+          {t('settings.channel')}
+        </Button>
         <Button type="submit" variant="primary" disabled={!isIp(manual.trim())} icon={<PlugZap size={16} />} style={{ alignSelf: 'flex-end' }}>
           {t('connect.connect')}
         </Button>
       </motion.form>
+      <ChannelCheckModal open={channel} address={manual.trim()} onClose={() => setChannel(false)} />
     </motion.div>
   )
 }
@@ -163,7 +169,7 @@ function HostCard({ h }: { h: DiscoveredHost }) {
         <div className="player-name">
           <span className="name-text">{h.name}</span>
         </div>
-        <div className="faint" style={{ fontSize: 12.5 }}>
+        <div className="faint" style={{ fontSize: 'var(--fs-sm)' }}>
           {h.address}
           {h.source === 'recent' && ` · ${t('connect.recent')}`}
         </div>
@@ -216,7 +222,7 @@ function Progress({ client }: { client: ClientState }) {
           </motion.p>
         )}
         {!client.measuring && (client.phase === 'pairing' || client.phase === 'launching') && (
-          <motion.p key="firewall" className="faint" initial={{ opacity: 0, height: 0, marginTop: 0, marginBottom: 0 }} animate={{ opacity: 1, height: 'auto', marginTop: 8, marginBottom: 0 }} exit={{ opacity: 0, height: 0, marginTop: 0, marginBottom: 0 }} style={{ overflow: 'hidden', fontSize: 12.5 }}>
+          <motion.p key="firewall" className="faint" initial={{ opacity: 0, height: 0, marginTop: 0, marginBottom: 0 }} animate={{ opacity: 1, height: 'auto', marginTop: 8, marginBottom: 0 }} exit={{ opacity: 0, height: 0, marginTop: 0, marginBottom: 0 }} style={{ overflow: 'hidden', fontSize: 'var(--fs-sm)' }}>
             {t('connect.firewallHint')}
           </motion.p>
         )}
@@ -278,6 +284,7 @@ function Streaming({ client }: { client: ClientState }) {
 function Result({ client }: { client: ClientState }) {
   const { t } = useTranslation()
   const ended = client.phase === 'ended'
+  const [channel, setChannel] = useState(false)
   const address = client.host?.address
   const canRetry = address && client.error !== 'kicked' && client.error !== 'denied' && client.error !== 'moonlight_missing'
   if (!ended) {
@@ -318,12 +325,19 @@ function Result({ client }: { client: ClientState }) {
       {!ended && client.errorDetail && <p className="faint error-detail">{client.errorDetail}</p>}
       <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: 8 }}>
         <Button onClick={() => void api().client.reset()}>{t('connect.toHosts')}</Button>
+        {/* После игры с рывками — сразу проверить, где скачет пинг. */}
+        {address && ended && (
+          <Button icon={<Activity size={16} />} onClick={() => setChannel(true)}>
+            {t('settings.channel')}
+          </Button>
+        )}
         {address && client.error !== 'kicked' && client.error !== 'denied' && (
           <Button variant="primary" icon={<RefreshCw size={16} />} onClick={() => void api().client.connect(address)}>
             {ended ? t('connect.again') : t('common.retry')}
           </Button>
         )}
       </div>
+      {address && <ChannelCheckModal open={channel} address={address} onClose={() => setChannel(false)} />}
     </motion.div>
   )
 }

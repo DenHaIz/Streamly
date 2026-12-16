@@ -258,7 +258,7 @@ function setup(maxPlayers = 4, extra: Partial<HostDeps> = {}) {
     })
     return { client, settings, moonlight }
   }
-  return { apollo, host, makeClient }
+  return { apollo, host, makeClient, hostSettings }
 }
 
 const cleanups: (() => Promise<void>)[] = []
@@ -931,6 +931,43 @@ describe('host ↔ client flow', () => {
     await host.start()
     expect(apollo.patches.at(-1)).toMatchObject({ nvenc_preset: '1', nvenc_twopass: 'quarter_res', amd_usage: 'ultralowlatency', fec_percentage: '20', max_bitrate: '20000' })
   }, 15000)
+
+  it('stream mode: the host changes Apollo settings, players on «as host» follow it, others keep their own', async () => {
+    const { apollo, host, makeClient, hostSettings } = setup()
+    hostSettings.update({ host: { mode: 'stable' } })
+    cleanups.push(() => host.stop())
+    await host.start()
+    // «Стабильно»: защита 30%, потолок 20 × 0,75 = 15 Мбит/с, кодировщик P1 с двухпроходным.
+    expect(apollo.patches.at(-1)).toMatchObject({ nvenc_preset: '1', nvenc_twopass: 'quarter_res', fec_percentage: '30', max_bitrate: '15000' })
+
+    const a = makeClient('Вася')
+    cleanups.push(() => a.client.cancel())
+    await a.client.connect('127.0.0.1')
+    await host.respond((await waitFor(() => host.getState().requests[0])).id, 'allow')
+    await waitFor(() => a.client.getState().phase === 'streaming')
+    expect(a.client.getState().policy).toMatchObject({ mode: 'stable', fecPercent: 30, maxBitrateKbps: 15000 })
+    expect(a.client.getState().mode).toBe('stable')
+    // «Как у хоста» (по умолчанию): выравнивание кадров по режиму, хотя в своих настройках оно выключено.
+    expect(a.settings.get().stream.priority).toBe('auto')
+    expect(a.moonlight.lastStream?.framePacing).toBe(true)
+
+    // Свой режим у игрока: режим хоста его не трогает.
+    const b = makeClient('Петя')
+    b.settings.update({ stream: { priority: 'latency' } })
+    cleanups.push(() => b.client.cancel())
+    await b.client.connect('127.0.0.1')
+    await host.respond((await waitFor(() => host.getState().requests[0])).id, 'allow')
+    await waitFor(() => b.client.getState().phase === 'streaming')
+    expect(b.client.getState().mode).toBe('latency')
+    expect(b.moonlight.lastStream?.framePacing).toBe(false)
+
+    // Хост переключил режим: игроки сразу узнают новый режим (Apollo перезапустится, когда все уйдут).
+    hostSettings.update({ host: { mode: 'quality' } })
+    host.onSettingsChanged()
+    await waitFor(() => a.client.getState().policy?.mode === 'quality')
+    expect(a.client.getState().policy?.fecPercent).toBe(20)
+    expect(host.getState().pendingRestart).toBe(true)
+  }, 20000)
 
   it('the host reconnects a stuck gamepad: a new client restarts the stream, an old one is dropped in Apollo', async () => {
     const { apollo, host, makeClient } = setup()

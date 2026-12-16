@@ -2,7 +2,8 @@ import { EventEmitter } from 'node:events'
 import WebSocket from 'ws'
 import { NO_INPUT, type InputPerms } from '@shared/perms'
 import { parseHostMessage, PROTOCOL_VERSION, SIGNALING_PORT, type ClientMessage, type HostMessage } from '@shared/protocol'
-import { DEFAULT_NET_ORDER, type ClientState, type DiscoveredHost, type ErrorCode, type HostSource, type NetSettings, type PingStats, type QualityProfile, type StreamPolicy, type StreamSettings, type VpnKind } from '@shared/types'
+import { DEFAULT_NET_ORDER, type ClientState, type DiscoveredHost, type ErrorCode, type HostSource, type NetSettings, type PingStats, type QualityProfile, type StreamPolicy, type StreamPriority, type StreamSettings, type VpnKind } from '@shared/types'
+import { CLIENT_TUNING, clientMode, type ClientTuning } from '@shared/modes'
 import type { SecretsService, SettingsService } from '../../settings'
 import { streamParams, type MoonlightProcess } from '../moonlight/runner'
 import { autoProfile, lowerProfile, profileForBitrate, relaySuspect } from './quality'
@@ -347,6 +348,7 @@ export class ClientController extends EventEmitter {
       autoLowered: false,
       relaySuspect: false,
       via: undefined,
+      mode: undefined,
       viaDirect: undefined,
       pingSpikes: undefined,
       inputRequest: undefined,
@@ -697,10 +699,17 @@ export class ClientController extends EventEmitter {
       host: this.state.policy?.encoder,
       client: this.decoderCaps,
       constrained,
-      priority: chosen.priority,
+      priority: this.mode(),
       yuv444: chosen.yuv444
     })
     let stream = codec === chosen.codec ? chosen : { ...chosen, codec }
+    // «Как у хоста»: выравнивание кадров по режиму хоста (своё значение — когда режим выбран вручную).
+    const mode = this.mode()
+    if (chosen.priority === 'auto' && stream.framePacing !== CLIENT_TUNING[mode].framePacing) stream = { ...stream, framePacing: CLIENT_TUNING[mode].framePacing }
+    if (mode !== this.state.mode) {
+      this.set({ mode })
+      this.log(`stream mode: ${mode}${chosen.priority === 'auto' ? ' (as the host)' : ''}`)
+    }
     if (codec !== chosen.codec) this.log(`codec: ${codec}${constrained ? ' (bitrate limited by the channel)' : ''}`)
     // Через ZeroTier Moonlight считает сеть локальной и взял бы пакеты по 1392 байта: ZeroTier порезал бы их
     // на два фрагмента. NetBird, Tailscale и другие сети на WireGuard — MTU 1280–1420: там пакет как в Radmin, 1024.
@@ -927,8 +936,8 @@ export class ClientController extends EventEmitter {
       this.autoLowerTimer = null
       if (attempt !== this.attempt || !this.state.poorNetwork || this.state.phase !== 'streaming') return
       if (Date.now() - this.lastAutoLower < 60_000) return this.scheduleAutoLower()
-      this.lowerQuality('poor connection', 0.7, true)
-    }, this.d.autoLowerAfterMs ?? 15_000)
+      this.lowerQuality('poor connection', this.tuning().lowerFactor, true)
+    }, this.d.autoLowerAfterMs ?? this.tuning().lowerAfterMs)
   }
 
   /**
@@ -970,7 +979,16 @@ export class ClientController extends EventEmitter {
       this.log('auto quality: connection is stable again, back to the measured quality')
       this.set({ autoLowered: false })
       this.restartStream()
-    }, this.d.autoRaiseAfterMs ?? 5 * 60_000)
+    }, this.d.autoRaiseAfterMs ?? this.tuning().raiseAfterMs)
+  }
+
+  /** Режим трансляции: свой или хоста («Как у хоста»). */
+  private mode(): StreamPriority {
+    return clientMode(this.d.settings.get().stream.priority, this.state.policy?.mode)
+  }
+
+  private tuning(): ClientTuning {
+    return CLIENT_TUNING[this.mode()]
   }
 
   /** Настройки трансляции для этого хоста: автоподбор, своё качество хоста или общие настройки. */
@@ -996,7 +1014,7 @@ export class ClientController extends EventEmitter {
     const udp = address && this.features.includes('udpProbe') ? await this.measureUdp(attempt, address, cap, fec).catch((e) => (this.log('udp probe failed', e), null)) : null
     if (attempt !== this.attempt) return
     if (udp) {
-      const fromChannel = bitrateForCapacity(udp.capacityKbps, fec, s.priority)
+      const fromChannel = bitrateForCapacity(udp.capacityKbps, fec, this.mode())
       probeKbps = cap > 0 ? Math.min(fromChannel, cap) : fromChannel
       speedMbps = udp.capacityKbps / 1000
       this.send({ t: 'probeResult', capacityKbps: udp.capacityKbps, saturated: udp.saturated })

@@ -1,10 +1,58 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { Archive, ClipboardCopy, Download, FileText, FolderOpen, Gamepad2, Info, Keyboard, Monitor, Moon, Mouse, Server, ShieldCheck, SlidersHorizontal, Stethoscope, Sun, Tv, Volume2, Wrench } from 'lucide-react'
+import {
+  Activity,
+  Archive,
+  ChevronDown,
+  ClipboardCopy,
+  Download,
+  FileText,
+  FolderOpen,
+  Gamepad2,
+  Gauge,
+  Info,
+  Keyboard,
+  Monitor,
+  Moon,
+  Mouse,
+  Network,
+  RefreshCw,
+  Server,
+  ShieldCheck,
+  SlidersHorizontal,
+  Stethoscope,
+  Sun,
+  Tv,
+  Users,
+  Bell,
+  Volume2,
+  Wrench,
+  Cpu,
+  Cable
+} from 'lucide-react'
 import { currentPreset, PRESETS, type Preset } from '@/lib/quality'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { InputPerms } from '@shared/perms'
-import type { Codec, DisplayMode, EncoderPreset, HostDisplay, Lang, LossProtection, Resolution, CaptureKeys, StreamPriority, ThemePref, TrustedFriendView } from '@shared/types'
+import type {
+  ClientPriority,
+  Codec,
+  DisplayMode,
+  EncoderPreset,
+  HostDisplay,
+  HostSettings,
+  KnownNet,
+  Lang,
+  LossProtection,
+  NetStatus,
+  Resolution,
+  CaptureKeys,
+  StreamPriority,
+  ThemePref,
+  TrustedFriendView,
+  VpnKind
+} from '@shared/types'
+import { CLIENT_TUNING, clientMode, HOST_TUNING, hostEncoder, hostFec, STREAM_MODES } from '@shared/modes'
+import { autoBitrateCap } from '@shared/quality'
 import { useApp, type SettingsTab } from '@/store/app'
 import { api } from '@/lib/bridge'
 import { PixelLogo } from '@/components/PixelLogo'
@@ -12,10 +60,19 @@ import { EncoderCustomPanel } from '@/components/EncoderCustomPanel'
 import { UpdatePanel } from '@/components/Update'
 import { HotkeysCard } from '@/components/Hotkeys'
 import { PadsCard } from '@/components/Pads'
+import { ChannelCheckModal } from '@/components/ChannelCheck'
 import { useVolume } from '@/components/StreamControls'
-import { Avatar, Button, Collapse, Row, Segmented, Select, Slider, softSpring, spring, Switch } from '@/components/ui'
+import { Avatar, Button, Collapse, Row, Segmented, Select, Slider, softSpring, spring, Switch, useTip } from '@/components/ui'
 
 type Tab = SettingsTab
+
+const TABS: { id: Tab; icon: ReactNode }[] = [
+  { id: 'general', icon: <SlidersHorizontal size={16} /> },
+  { id: 'stream', icon: <Tv size={16} /> },
+  { id: 'host', icon: <Server size={16} /> },
+  { id: 'net', icon: <Network size={16} /> },
+  { id: 'about', icon: <Info size={16} /> }
+]
 
 export function SettingsScreen() {
   const { t } = useTranslation()
@@ -23,50 +80,24 @@ export function SettingsScreen() {
   const setTab = useApp((x) => x.setSettingsTab)
   const advanced = useApp((x) => x.settings!.showAdvanced)
   const update = useApp((x) => x.updateSettings)
-  const tabs: { id: Tab; icon: ReactNode }[] = [
-    { id: 'general', icon: <SlidersHorizontal size={16} /> },
-    { id: 'stream', icon: <Tv size={16} /> },
-    { id: 'host', icon: <Server size={16} /> },
-    { id: 'about', icon: <Info size={16} /> }
-  ]
+  const advTip = useTip(t('settings.showAdvancedHint'))
   return (
     <div className="page-inner">
       <div className="page-header">
         <h1 className="page-title">{t('settings.title')}</h1>
         <div className="spacer" />
-        {/* Редко нужные настройки спрятаны: один переключатель на все вкладки. */}
-        <div className="advanced-toggle" title={t('settings.showAdvancedHint')}>
+        {/* Тонкие настройки спрятаны: один переключатель на все вкладки. */}
+        <div className="advanced-toggle" {...advTip.props}>
           <Wrench size={15} />
           <span>{t('settings.showAdvanced')}</span>
           <Switch checked={advanced} onChange={(v) => void update({ showAdvanced: v })} label={t('settings.showAdvanced')} />
+          {advTip.node}
         </div>
       </div>
       <div className="settings-layout">
         <nav className="tabs" role="tablist" aria-orientation="vertical">
-          {tabs.map((x) => (
-            <button
-              key={x.id}
-              id={`tab-${x.id}`}
-              role="tab"
-              aria-selected={tab === x.id}
-              aria-controls="settings-panel"
-              tabIndex={tab === x.id ? 0 : -1}
-              className={`tab ${tab === x.id ? 'active' : ''}`}
-              onClick={() => setTab(x.id)}
-              onKeyDown={(e) => {
-                const dir = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0
-                if (!dir) return
-                e.preventDefault()
-                const i = tabs.findIndex((y) => y.id === tab)
-                const next = tabs[(i + dir + tabs.length) % tabs.length].id
-                setTab(next)
-                document.getElementById(`tab-${next}`)?.focus()
-              }}
-            >
-              {tab === x.id && <motion.span layoutId="tab-pill" className="tab-pill" transition={spring} />}
-              {x.icon}
-              {t(`settings.tabs.${x.id}`)}
-            </button>
+          {TABS.map((x) => (
+            <TabButton key={x.id} id={x.id} icon={x.icon} active={tab === x.id} onSelect={setTab} />
           ))}
         </nav>
         <div className="tab-body" id="settings-panel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
@@ -75,11 +106,58 @@ export function SettingsScreen() {
               {tab === 'general' && <General />}
               {tab === 'stream' && <StreamTab />}
               {tab === 'host' && <HostTab />}
+              {tab === 'net' && <NetTab />}
               {tab === 'about' && <About />}
             </motion.div>
           </AnimatePresence>
         </div>
       </div>
+    </div>
+  )
+}
+
+function TabButton({ id, icon, active, onSelect }: { id: Tab; icon: ReactNode; active: boolean; onSelect: (t: Tab) => void }) {
+  const { t } = useTranslation()
+  const tip = useTip(t(`settings.tabTips.${id}`))
+  return (
+    <button
+      id={`tab-${id}`}
+      role="tab"
+      aria-selected={active}
+      aria-controls="settings-panel"
+      tabIndex={active ? 0 : -1}
+      className={`tab ${active ? 'active' : ''}`}
+      onClick={() => onSelect(id)}
+      onKeyDown={(e) => {
+        const dir = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0
+        if (!dir) return
+        e.preventDefault()
+        const i = TABS.findIndex((y) => y.id === id)
+        const next = TABS[(i + dir + TABS.length) % TABS.length].id
+        onSelect(next)
+        document.getElementById(`tab-${next}`)?.focus()
+      }}
+      {...tip.props}
+    >
+      {active && <motion.span layoutId="tab-pill" className="tab-pill" transition={spring} />}
+      {icon}
+      {t(`settings.tabs.${id}`)}
+      {tip.node}
+    </button>
+  )
+}
+
+/** Карточка настроек с заголовком раздела. */
+function Card({ title, icon, children }: { title?: ReactNode; icon?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="card card-pad">
+      {title && (
+        <div className="section-title">
+          {icon}
+          {title}
+        </div>
+      )}
+      {children}
     </div>
   )
 }
@@ -101,6 +179,18 @@ function AdvancedCard({ title, children }: { title?: string; children: ReactNode
   )
 }
 
+/** Подсказка из описания и строки с цифрами. */
+function TipText({ text, meta }: { text: string; meta?: string }) {
+  return (
+    <>
+      <span className="tip-line">{text}</span>
+      {meta && <span className="tip-meta">{meta}</span>}
+    </>
+  )
+}
+
+/* ---------------------------------- Общие ---------------------------------- */
+
 function General() {
   const { t } = useTranslation()
   const s = useApp((x) => x.settings)!
@@ -109,7 +199,7 @@ function General() {
   useEffect(() => setNick(s.nickname), [s.nickname])
   return (
     <div className="settings-stack">
-      <div className="card card-pad">
+      <Card title={t('settings.app')} icon={<SlidersHorizontal size={14} />}>
         <Row title={t('settings.language')}>
           <Segmented<Lang>
             value={s.language}
@@ -131,7 +221,7 @@ function General() {
             ]}
           />
         </Row>
-        <Row title={t('settings.nickname')} hint={t('onboarding.nicknameHint')}>
+        <Row title={t('settings.nickname')} tip={t('settings.nicknameTip')}>
           <input
             className="input"
             style={{ width: 220, maxWidth: '100%' }}
@@ -148,17 +238,17 @@ function General() {
             onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
           />
         </Row>
-        <Row title={t('settings.autostart')}>
+        <Row title={t('settings.autostart')} tip={t('settings.autostartTip')}>
           <Switch checked={s.autostart} onChange={(v) => void update({ autostart: v })} />
         </Row>
-        <Row title={t('settings.closeToTray')} hint={t('settings.closeToTrayHint')}>
+        <Row title={t('settings.closeToTray')} tip={t('settings.closeToTrayTip')}>
           <Switch checked={s.closeToTray} onChange={(v) => void update({ closeToTray: v })} />
         </Row>
-      </div>
+      </Card>
       <HotkeysCard />
       <LogsCard />
       <AdvancedCard>
-        <Row title={t('settings.autoStartHosting')} hint={t('settings.autoStartHostingHint')}>
+        <Row title={t('settings.autoStartHosting')} tip={t('settings.autoStartHostingTip')}>
           <Switch checked={s.host.autoStartHosting} onChange={(v) => void update({ host: { autoStartHosting: v } })} />
         </Row>
       </AdvancedCard>
@@ -184,13 +274,9 @@ function LogsCard() {
     }
   }
   return (
-    <div className="card card-pad">
-      <div className="section-title">
-        <FileText size={14} />
-        {t('logs.title')}
-      </div>
-      <div className="faint hotkeys-hint">{t('logs.hint')}</div>
-      <div className="row-buttons" style={{ marginTop: 10 }}>
+    <Card title={t('logs.title')} icon={<FileText size={14} />}>
+      <p className="card-text">{t('logs.hint')}</p>
+      <div className="row-buttons">
         <Button size="sm" variant="primary" icon={<Archive size={15} />} loading={busy} onClick={() => void save()}>
           {t('logs.save')}
         </Button>
@@ -201,79 +287,85 @@ function LogsCard() {
           {t('settings.openLogs')}
         </Button>
       </div>
-    </div>
+    </Card>
   )
 }
+
+/* ---------------------------------- Игрок ---------------------------------- */
 
 function StreamTab() {
   const { t } = useTranslation()
   const st = useApp((x) => x.settings)!.stream
   const advanced = useApp((x) => x.settings!.showAdvanced)
+  const hostMode = useApp((x) => x.client.policy?.mode)
   const update = useApp((x) => x.updateSettings)
   const set = (patch: Partial<typeof st>): void => void update({ stream: patch })
   const preset = currentPreset(st)
   const [vol, setVol] = useVolume()
   const keys = useApp((x) => x.settings!.hotkeys)
+  const effective = clientMode(st.priority, hostMode)
+  const onOff = (v: boolean): string => t(v ? 'settings.on' : 'settings.off')
+  const clientMeta = (m: StreamPriority): string => {
+    const c = CLIENT_TUNING[m]
+    return t('settings.clientMeta', { share: Math.round(c.share * 100), pacing: onOff(c.framePacing), lower: Math.round(c.lowerAfterMs / 1000) })
+  }
   return (
     <div className="settings-stack">
-      <div className="card card-pad">
-        <div className="section-title">{t('settings.quality')}</div>
-        <Row title={t('settings.autoQuality')} hint={t('settings.autoQualityHint')}>
-          <Switch checked={st.autoQuality} onChange={(v) => set({ autoQuality: v })} />
-        </Row>
-        <Row title={t('settings.priority')} hint={t(`settings.priorityHint.${st.priority}`)}>
-          <Segmented<StreamPriority>
+      <Card title={t('settings.quality')} icon={<Gauge size={14} />}>
+        <Row stacked title={t('settings.mode')} tip={t('settings.modeTip')} hint={st.priority === 'auto' && hostMode ? t('settings.modeHostNow', { mode: t(`settings.modes.${hostMode}`) }) : undefined}>
+          <Segmented<ClientPriority>
             value={st.priority}
-            // «Качество» включает выравнивание кадров в Moonlight, остальные — выключают (кадр показывается сразу).
-            onChange={(v) => set({ priority: v, framePacing: v === 'quality' })}
-            options={(['latency', 'balanced', 'quality'] as const).map((v) => ({ value: v, label: t(`settings.priorities.${v}`) }))}
+            // Свой режим: выравнивание кадров по нему (дальше его можно поменять в расширенных).
+            onChange={(v) => set(v === 'auto' ? { priority: v } : { priority: v, framePacing: CLIENT_TUNING[v].framePacing })}
+            options={(['auto', ...STREAM_MODES] as ClientPriority[]).map((v) => ({
+              value: v,
+              label: t(`settings.modes.${v}`),
+              tip: <TipText text={t(`settings.modeDesc.${v}`)} meta={v === 'auto' ? (hostMode ? clientMeta(hostMode) : undefined) : clientMeta(v)} />
+            }))}
           />
         </Row>
-        <div className="preset-block" style={{ opacity: st.autoQuality ? 0.5 : 1 }}>
+        <Row title={t('settings.autoQuality')} tip={t('settings.autoQualityTip')}>
+          <Switch checked={st.autoQuality} onChange={(v) => set({ autoQuality: v })} />
+        </Row>
+        <Row stacked title={t('settings.preset')} tip={t('settings.presetTip')} hint={st.autoQuality ? t('settings.presetsByAuto') : undefined} disabled={st.autoQuality}>
           <Segmented<Preset | 'custom'>
             value={preset}
             disabled={st.autoQuality}
-            // «Вручную» раскрывает расширенные настройки, где разрешение, частота и битрейт.
+            // «Своё» раскрывает расширенные настройки, где разрешение, частота и битрейт.
             onChange={(v) => (v === 'custom' ? !advanced && void update({ showAdvanced: true }) : set(PRESETS[v]))}
-            options={(['economy', 'balanced', 'high', 'custom'] as const).map((v) => ({ value: v, label: t(`settings.presets.${v}`) }))}
+            options={(['economy', 'balanced', 'high', 'custom'] as const).map((v) => ({ value: v, label: t(`settings.presets.${v}`), tip: t(`settings.presetsTip.${v}`) }))}
           />
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.div key={st.autoQuality ? 'auto' : preset} className="preset-hint" initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.16 }}>
-              {st.autoQuality ? t('settings.presetsByAuto') : t(`settings.presetsHint.${preset}`)}
-            </motion.div>
-          </AnimatePresence>
-        </div>
+        </Row>
         <HostQualityList />
-      </div>
-      <div className="card card-pad">
-        <div className="section-title">{t('settings.inGame')}</div>
-        <Row title={t('stream.volume')} hint={t('settings.volumeHint')}>
+      </Card>
+      <Card title={t('settings.inGame')} icon={<Volume2 size={14} />}>
+        <Row title={t('settings.volume')} tip={t('settings.volumeTip')}>
           <div className="slider-field">
             <Slider value={vol} onChange={setVol} />
             <span className="sc-value">{vol}%</span>
           </div>
         </Row>
-        <Row title={t('stream.muteChat')} hint={t('settings.muteChatHint')}>
+        <Row title={t('settings.muteChat')} tip={t('settings.muteChatTip')}>
           <Switch checked={st.muteHostChat} onChange={(v) => set({ muteHostChat: v })} />
         </Row>
-        <Row title={t('settings.displayMode')} hint={st.displayMode === 'fullscreen' ? t('settings.fullscreenWarn') : undefined}>
+        <Row title={t('settings.displayMode')} tip={t('settings.displayModeTip')} hint={st.displayMode === 'fullscreen' ? t('settings.fullscreenWarn') : undefined}>
           <Select<DisplayMode>
             value={st.displayMode}
             onChange={(v) => set({ displayMode: v })}
             options={(['fullscreen', 'borderless', 'windowed'] as const).map((v) => ({ value: v, label: t(`settings.displayModes.${v}`) }))}
           />
         </Row>
-        <Row title={t('settings.overlayKey')} hint={t('settings.overlayKeyHint')}>
+        <Row title={t('settings.overlayKey')} tip={t('settings.overlayKeyTip')}>
           <span className="kbd-group">
             {keys.clientMenu && <kbd className="kbd">{keys.clientMenu}</kbd>}
             {keys.clientMenuAlt && <kbd className="kbd">{keys.clientMenuAlt}</kbd>}
             {!keys.clientMenu && !keys.clientMenuAlt && <span className="faint">{t('hotkeys.off')}</span>}
           </span>
         </Row>
-      </div>
+      </Card>
       <PadsCard />
-      <AdvancedCard title={t('settings.advancedStream')}>
-        <Row title={t('settings.resolution')}>
+      <AdvancedCard title={t('settings.advVideo')}>
+        <Row title={t('settings.resolution')} tip={t('settings.resolutionTip')}>
           <Select<Resolution>
             value={st.resolution}
             onChange={(v) => set({ resolution: v })}
@@ -286,10 +378,10 @@ function StreamTab() {
             ]}
           />
         </Row>
-        <Row title={t('settings.fps')}>
+        <Row title={t('settings.fps')} tip={t('settings.fpsTip')}>
           <Segmented<string> value={String(st.fps)} onChange={(v) => set({ fps: Number(v) })} options={['30', '60', '90', '120', '144'].map((v) => ({ value: v, label: v }))} />
         </Row>
-        <Row title={t('settings.bitrate')}>
+        <Row title={t('settings.bitrate')} tip={t('settings.bitrateTip')}>
           <Select<number>
             value={st.bitrateKbps}
             onChange={(v) => set({ bitrateKbps: v })}
@@ -301,7 +393,7 @@ function StreamTab() {
             ]}
           />
         </Row>
-        <Row title={t('settings.codec')}>
+        <Row title={t('settings.codec')} tip={t('settings.codecTip')}>
           <Select<Codec>
             value={st.codec}
             onChange={(v) => set({ codec: v })}
@@ -313,39 +405,41 @@ function StreamTab() {
             ]}
           />
         </Row>
-        <Row title={t('settings.hdr')} hint={t('settings.hdrHint')}>
+        <Row title={t('settings.hdr')} tip={t('settings.hdrTip')}>
           <Switch checked={st.hdr} onChange={(v) => set({ hdr: v })} />
         </Row>
-        <Row title={t('settings.yuv444')} hint={t('settings.yuv444Hint')}>
+        <Row title={t('settings.yuv444')} tip={t('settings.yuv444Tip')}>
           <Switch checked={st.yuv444} onChange={(v) => set({ yuv444: v })} />
         </Row>
-        <Row title={t('settings.singleGamepad')} hint={t('settings.singleGamepadHint')}>
-          <Switch checked={st.singleGamepad} onChange={(v) => set({ singleGamepad: v })} />
-        </Row>
-        <Row title={t('settings.absoluteMouse')} hint={t('settings.absoluteMouseHint')}>
-          <Switch checked={st.absoluteMouse} onChange={(v) => set({ absoluteMouse: v })} />
-        </Row>
-        <Row title={t('settings.vsync')} hint={t('settings.vsyncHint')}>
+      </AdvancedCard>
+      <AdvancedCard title={t('settings.advPicture')}>
+        <Row title={t('settings.vsync')} tip={t('settings.vsyncTip')}>
           <Switch checked={st.vsync} onChange={(v) => set({ vsync: v })} />
         </Row>
-        <Row title={t('settings.framePacing')} hint={t('settings.framePacingHint')}>
-          <Switch checked={st.framePacing} onChange={(v) => set({ framePacing: v })} />
+        <Row
+          title={t('settings.framePacing')}
+          tip={t('settings.framePacingTip')}
+          hint={st.priority === 'auto' ? t('settings.byMode', { value: onOff(CLIENT_TUNING[effective].framePacing) }) : undefined}
+          disabled={st.priority === 'auto'}
+        >
+          <Switch checked={st.priority === 'auto' ? CLIENT_TUNING[effective].framePacing : st.framePacing} disabled={st.priority === 'auto'} onChange={(v) => set({ framePacing: v })} />
         </Row>
-        <Row title={t('settings.perfOverlay')}>
+        <Row title={t('settings.perfOverlay')} tip={t('settings.perfOverlayTip')}>
           <Switch checked={st.perfOverlay} onChange={(v) => set({ perfOverlay: v })} />
         </Row>
-        <Row title={t('settings.captureKeys')}>
+      </AdvancedCard>
+      <AdvancedCard title={t('settings.advInput')}>
+        <Row title={t('settings.absoluteMouse')} tip={t('settings.absoluteMouseTip')}>
+          <Switch checked={st.absoluteMouse} onChange={(v) => set({ absoluteMouse: v })} />
+        </Row>
+        <Row title={t('settings.singleGamepad')} tip={t('settings.singleGamepadTip')}>
+          <Switch checked={st.singleGamepad} onChange={(v) => set({ singleGamepad: v })} />
+        </Row>
+        <Row title={t('settings.captureKeys')} tip={t('settings.captureKeysTip')}>
           <Select<CaptureKeys>
             value={st.captureSystemKeys}
             onChange={(v) => set({ captureSystemKeys: v })}
             options={(['never', 'fullscreen', 'always'] as const).map((v) => ({ value: v, label: t(`settings.captureModes.${v}`) }))}
-          />
-        </Row>
-        <Row title={t('settings.packetSize')} hint={t('settings.packetSizeHint')}>
-          <Select<number>
-            value={st.packetSize}
-            onChange={(v) => set({ packetSize: v })}
-            options={[{ value: 0, label: t('common.auto') }, ...[1024, 1200, 1300, 1392].map((v) => ({ value: v, label: t('settings.bytes', { value: v }) }))]}
           />
         </Row>
       </AdvancedCard>
@@ -362,24 +456,18 @@ function HostQualityList() {
   const entries = Object.entries(hq)
   return (
     <Collapse open={entries.length > 0}>
-      <div style={{ paddingTop: 14 }}>
+      <div className="subsection">
         <div className="section-title">{t('settings.hostQuality')}</div>
         <AnimatePresence initial={false}>
           {entries.map(([addr, q]) => {
             const p = currentPreset(q)
             return (
               <motion.div key={addr} initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} transition={softSpring} style={{ overflow: 'hidden' }}>
-                <div className="row">
-                  <div className="row-text">
-                    <div className="row-title">{recent.find((h) => h.address === addr)?.name ?? addr}</div>
-                    <div className="row-hint">
-                      {addr} · {t(`settings.presets.${p}`)}
-                    </div>
-                  </div>
+                <Row title={recent.find((h) => h.address === addr)?.name ?? addr} hint={`${addr} · ${t(`settings.presets.${p}`)}`}>
                   <Button size="sm" variant="ghost" onClick={() => void update({ hostQuality: { [addr]: null } } as never)}>
                     {t('settings.resetHostQuality')}
                   </Button>
-                </div>
+                </Row>
               </motion.div>
             )
           })}
@@ -389,6 +477,26 @@ function HostQualityList() {
   )
 }
 
+/* ---------------------------------- Хост ---------------------------------- */
+
+const ENC_LABEL: Record<Exclude<EncoderPreset, 'auto' | 'custom'>, string> = { latency: 'NVENC P1', balanced: 'NVENC P3', quality: 'NVENC P5 + AQ' }
+
+/** Что сейчас действует у хоста: защита, потолок, кодирование (с пометкой «вручную»). */
+function useHostSummary(h: HostSettings): string {
+  const { t } = useTranslation()
+  const manual = (v: string, on: boolean): string => (on ? `${v} (${t('settings.manual')})` : v)
+  const enc = hostEncoder(h)
+  const encText = manual(enc === 'custom' ? t('settings.encoderPresets.custom') : ENC_LABEL[enc], h.encoderPreset !== 'auto')
+  const fec = manual(String(hostFec(h)), h.lossProtection !== 'auto')
+  const cap =
+    h.maxBitrateKbps === 0
+      ? t('settings.capUnlimited')
+      : h.maxBitrateKbps === -1
+        ? t('settings.capPerPlayer', { value: Math.round((autoBitrateCap(1) * HOST_TUNING[h.mode].capFactor) / 1000) })
+        : manual(t('settings.capPerPlayer', { value: h.maxBitrateKbps / 1000 }), true)
+  return t('settings.hostNow', { fec, cap, enc: encText })
+}
+
 function HostTab() {
   const { t, i18n } = useTranslation()
   const h = useApp((x) => x.settings)!.host
@@ -396,6 +504,7 @@ function HostTab() {
   const [trusted, setTrusted] = useState<TrustedFriendView[] | null>(null)
   const [displays, setDisplays] = useState<HostDisplay[]>([])
   const pendingRestart = useApp((x) => x.host?.pendingRestart)
+  const summary = useHostSummary(h)
 
   useEffect(() => {
     void api().host.listTrusted().then(setTrusted)
@@ -421,14 +530,31 @@ function HostTab() {
     setTrusted(await api().host.listTrusted())
   }
   const fmt = new Intl.DateTimeFormat(i18n.language, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+  const modeMeta = (m: StreamPriority): string => {
+    const x = HOST_TUNING[m]
+    return t('settings.hostMeta', { fec: x.fec, cap: Math.round((autoBitrateCap(1) * x.capFactor) / 1000), enc: ENC_LABEL[x.encoder] })
+  }
 
   return (
     <div className="settings-stack">
-      <div className="card card-pad">
-        <Row title={t('settings.maxPlayers')}>
+      <Card title={t('settings.hostMode')} icon={<Gauge size={14} />}>
+        <Row stacked title={t('settings.mode')} tip={t('settings.hostModeTip')} hint={summary}>
+          <Segmented<StreamPriority>
+            value={h.mode}
+            onChange={(v) => void update({ host: { mode: v } })}
+            options={STREAM_MODES.map((v) => ({ value: v, label: t(`settings.modes.${v}`), tip: <TipText text={t(`settings.hostModeDesc.${v}`)} meta={modeMeta(v)} /> }))}
+          />
+        </Row>
+        <Collapse open={!!pendingRestart}>
+          <div className="info-note warn">{t('settings.pendingRestart')}</div>
+        </Collapse>
+      </Card>
+
+      <Card title={t('settings.players')} icon={<Users size={14} />}>
+        <Row title={t('settings.maxPlayers')} tip={t('settings.maxPlayersTip')}>
           <Segmented<string> value={String(h.maxPlayers)} onChange={(v) => void update({ host: { maxPlayers: Number(v) } })} options={['1', '2', '3', '4'].map((v) => ({ value: v, label: v }))} />
         </Row>
-        <Row title={t('settings.defaultPerms')} hint={t('settings.defaultPermsHint')}>
+        <Row title={t('settings.defaultPerms')} tip={t('settings.defaultPermsTip')}>
           <div className="perms">
             {(
               [
@@ -445,62 +571,54 @@ function HostTab() {
             ))}
           </div>
         </Row>
-        <Row title={t('settings.notifyRequests')}>
-          <Switch checked={h.notifyRequests} onChange={(v) => void update({ host: { notifyRequests: v } })} />
-        </Row>
-        <Row title={t('settings.requestSound')} hint={t('settings.requestSoundHint')}>
-          <Switch checked={h.requestSound} onChange={(v) => void update({ host: { requestSound: v } })} />
-        </Row>
-        <Row title={t('settings.gameNotify')} hint={t('settings.gameNotifyHint')}>
-          <Switch checked={h.gameNotify} onChange={(v) => void update({ host: { gameNotify: v } })} />
-        </Row>
-        <Row title={t('settings.inviteAutoAdmit')} hint={t('settings.inviteAutoAdmitHint')}>
+        <Row title={t('settings.inviteAutoAdmit')} tip={t('settings.inviteAutoAdmitTip')}>
           <Switch checked={h.inviteAutoAdmit} onChange={(v) => void update({ host: { inviteAutoAdmit: v } })} />
         </Row>
-      </div>
+      </Card>
 
-      <div className="card card-pad">
-        <div className="section-title">
-          <Monitor size={14} />
-          {t('settings.hostScreen')}
-        </div>
-        <Row title={t('settings.display')} hint={displays.length ? t('settings.displayHint') : t('settings.displayHintEmpty')}>
+      <Card title={t('settings.notifications')} icon={<Bell size={14} />}>
+        <Row title={t('settings.notifyRequests')} tip={t('settings.notifyRequestsTip')}>
+          <Switch checked={h.notifyRequests} onChange={(v) => void update({ host: { notifyRequests: v } })} />
+        </Row>
+        <Row title={t('settings.requestSound')} tip={t('settings.requestSoundTip')}>
+          <Switch checked={h.requestSound} onChange={(v) => void update({ host: { requestSound: v } })} />
+        </Row>
+        <Row title={t('settings.gameNotify')} tip={t('settings.gameNotifyTip')}>
+          <Switch checked={h.gameNotify} onChange={(v) => void update({ host: { gameNotify: v } })} />
+        </Row>
+      </Card>
+
+      <Card title={t('settings.display')} icon={<Monitor size={14} />}>
+        <Row title={t('settings.display')} tip={t('settings.displayTip')} hint={displays.length ? undefined : t('settings.displayHintEmpty')}>
           <Select<string> value={h.display} onChange={(v) => void update({ host: { display: v } })} options={displayOptions} />
         </Row>
         <Collapse open={h.display === 'virtual'}>
           <div className="info-note">{t('settings.virtualExplain')}</div>
-          <Row title={t('settings.virtualOnly')} hint={t('settings.virtualOnlyHint')}>
+          <Row title={t('settings.virtualOnly')} tip={t('settings.virtualOnlyTip')}>
             <Switch checked={h.virtualOnly} onChange={(v) => void update({ host: { virtualOnly: v } })} />
           </Row>
         </Collapse>
-        <Collapse open={!!pendingRestart}>
-          <div className="info-note warn">{t('settings.pendingRestart')}</div>
-        </Collapse>
-      </div>
+      </Card>
 
-      <div className="card card-pad">
-        <div className="section-title">
-          <Volume2 size={14} />
-          {t('settings.hostSound')}
-        </div>
-        <Row title={t('settings.keepHostAudio')} hint={t('settings.keepHostAudioHint')}>
+      <Card title={t('settings.volume')} icon={<Volume2 size={14} />}>
+        <Row title={t('settings.keepHostAudio')} tip={t('settings.keepHostAudioTip')}>
           <Switch checked={h.keepHostAudio} onChange={(v) => void update({ host: { keepHostAudio: v } })} />
         </Row>
-        <Row title={t('settings.chatRouting')} hint={t('settings.chatRoutingHint')}>
+        <Row title={t('settings.chatRouting')} tip={t('settings.chatRoutingTip')}>
           <Switch checked={h.chatRouting} onChange={(v) => void update({ host: { chatRouting: v } })} />
         </Row>
-      </div>
+      </Card>
 
-      <AdvancedCard title={t('settings.advancedHost')}>
-        <Row title={t('settings.encoderPreset')} hint={t(`settings.encoderPresetHint.${h.encoderPreset}`)}>
+      <AdvancedCard title={t('settings.advEncoding')}>
+        <Row stacked title={t('settings.encoderPreset')} tip={t('settings.encoderPresetTip')}>
           <Segmented<EncoderPreset>
             value={h.encoderPreset}
             onChange={(v) => void update({ host: { encoderPreset: v } })}
-            options={(['latency', 'balanced', 'quality', 'custom'] as const).map((v) => ({ value: v, label: t(`settings.encoderPresets.${v}`) }))}
+            options={(['auto', 'latency', 'balanced', 'quality', 'custom'] as const).map((v) => ({ value: v, label: t(`settings.encoderPresets.${v}`), tip: t(`settings.encoderTips.${v}`) }))}
           />
         </Row>
         <AnimatePresence initial={false}>{h.encoderPreset === 'custom' && <EncoderCustomPanel key="enc" />}</AnimatePresence>
-        <Row title={t('settings.maxBitrate')} hint={t('settings.maxBitrateHint')}>
+        <Row title={t('settings.maxBitrate')} tip={t('settings.maxBitrateTip')}>
           <Select<number>
             value={h.maxBitrateKbps}
             onChange={(v) => void update({ host: { maxBitrateKbps: v } })}
@@ -511,29 +629,25 @@ function HostTab() {
             ]}
           />
         </Row>
-        <Row title={t('settings.lossProtection')} hint={t('settings.lossProtectionHint')}>
+        <Row title={t('settings.lossProtection')} tip={t('settings.lossProtectionTip')}>
           <Segmented<LossProtection>
             value={h.lossProtection}
             onChange={(v) => void update({ host: { lossProtection: v } })}
-            options={(['normal', 'high'] as const).map((v) => ({ value: v, label: t(`settings.loss.${v}`) }))}
+            options={(['auto', 'low', 'normal', 'high'] as const).map((v) => ({ value: v, label: t(`settings.loss.${v}`) }))}
           />
         </Row>
       </AdvancedCard>
 
-      <div className="card card-pad">
-        <Row title={t('settings.selfCheck')} hint={t('settings.selfCheckHint')}>
+      <Card>
+        <Row title={t('settings.selfCheck')} tip={t('settings.selfCheckTip')}>
           <Button size="sm" icon={<Stethoscope size={15} />} onClick={() => useApp.getState().openDiag({ mode: 'host' })}>
             {t('host.selfCheck')}
           </Button>
         </Row>
-      </div>
+      </Card>
 
-      <div className="card card-pad">
-        <div className="section-title">
-          <ShieldCheck size={14} />
-          {t('settings.trustedFriends')}
-        </div>
-        {trusted && trusted.length === 0 && <div className="faint">{t('settings.trustedEmpty')}</div>}
+      <Card title={t('settings.trustedFriends')} icon={<ShieldCheck size={14} />}>
+        {trusted && trusted.length === 0 && <p className="card-text">{t('settings.trustedEmpty')}</p>}
         <AnimatePresence initial={false}>
           {trusted?.map((f) => (
             <motion.div key={f.deviceId} initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} transition={softSpring} style={{ overflow: 'hidden' }}>
@@ -550,10 +664,146 @@ function HostTab() {
             </motion.div>
           ))}
         </AnimatePresence>
-      </div>
+      </Card>
     </div>
   )
 }
+
+/* ---------------------------------- Сеть ---------------------------------- */
+
+/** Порядок в списке: тот же, что и в выборе по умолчанию. */
+const NET_ROWS: KnownNet[] = ['netbird', 'radmin', 'tailscale', 'zerotier']
+
+function netStatusText(n: NetStatus, kind: KnownNet, disabled: boolean, t: (k: string, o?: Record<string, unknown>) => string): { text: string; tone: string } {
+  const s = n[kind]
+  if (disabled) return { text: t('settings.netStatus.disabled'), tone: '' }
+  if (s.connected && s.ip) return { text: t('settings.netStatus.connected', { ip: s.ip }), tone: 'pill-success' }
+  if (s.installed) return { text: t('settings.netStatus.off'), tone: 'pill-warning' }
+  return { text: t('settings.netStatus.missing'), tone: '' }
+}
+
+function NetTab() {
+  const { t } = useTranslation()
+  const n = useApp((x) => x.net)
+  const ns = useApp((x) => x.settings)!.net
+  const packetSize = useApp((x) => x.settings!.stream.packetSize)
+  const recent = useApp((x) => x.settings!.recentHosts)
+  const update = useApp((x) => x.updateSettings)
+  const [help, setHelp] = useState(false)
+  const [scan, setScan] = useState<NetStatus['candidates'] | null>(null)
+  const [scanning, setScanning] = useState(false)
+  const [target, setTarget] = useState<string>(recent[0]?.address ?? '')
+  const [check, setCheck] = useState(false)
+
+  const toggle = (kind: VpnKind, on: boolean): void => {
+    const disabled = on ? ns.disabled.filter((k) => k !== kind) : [...new Set([...ns.disabled, kind])]
+    void update({ net: { disabled } })
+  }
+  const rescan = async (): Promise<void> => {
+    setScanning(true)
+    try {
+      setScan((await api().scanNet()).candidates ?? [])
+    } finally {
+      setScanning(false)
+    }
+  }
+  useEffect(() => {
+    void rescan()
+    // Только при открытии вкладки.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  // Разрешённые адаптеры показываем, даже если сейчас их нет в системе (чтобы их можно было убрать).
+  const candidates = [...(scan ?? n.candidates ?? [])]
+  for (const name of ns.extraAdapters) if (!candidates.some((c) => c.name === name)) candidates.push({ name, ip: '' })
+  const setAdapter = (name: string, on: boolean): void => {
+    const extraAdapters = on ? [...new Set([...ns.extraAdapters, name])] : ns.extraAdapters.filter((x) => x !== name)
+    void update({ net: { extraAdapters } })
+  }
+  const steps = t('settings.netbirdSteps', { returnObjects: true }) as string[]
+
+  return (
+    <div className="settings-stack">
+      <Card title={t('settings.networks')} icon={<Network size={14} />}>
+        {NET_ROWS.map((kind) => {
+          const off = ns.disabled.includes(kind)
+          const st = netStatusText(n, kind, off, t)
+          const name = t(`settings.netNames.${kind}`)
+          return (
+            <Row key={kind} title={name} tip={t(`settings.netTips.${kind}`)} disabled={off}>
+              <span className={`pill ${st.tone}`}>{st.text}</span>
+              <Switch checked={!off} onChange={(v) => toggle(kind, v)} label={t('settings.netUse', { name })} />
+            </Row>
+          )
+        })}
+        <Row title={t('settings.prefer')} tip={t('settings.preferTip')}>
+          <Select<'auto' | VpnKind>
+            value={ns.prefer}
+            onChange={(v) => void update({ net: { prefer: v } })}
+            options={[{ value: 'auto' as const, label: t('settings.preferAuto') }, ...(['netbird', 'radmin', 'tailscale', 'zerotier', 'other'] as const).map((k) => ({ value: k, label: t(`settings.netNames.${k}`) }))]}
+          />
+        </Row>
+        <button className="disclosure" aria-expanded={help} onClick={() => setHelp(!help)}>
+          <ChevronDown size={16} style={{ transform: help ? 'rotate(180deg)' : undefined }} />
+          {t('settings.netbirdHelp')}
+        </button>
+        <Collapse open={help}>
+          <ol className="steps">
+            {steps.map((s) => (
+              <li key={s}>{s}</li>
+            ))}
+          </ol>
+          <div className="row-buttons">
+            <Button size="sm" onClick={() => void api().openExternal('https://app.netbird.io/')}>
+              netbird.io
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => void api().openExternal('https://netbird.io/download')}>
+              {t('update.download')}
+            </Button>
+          </div>
+        </Collapse>
+      </Card>
+
+      <Card title={t('settings.channel')} icon={<Activity size={14} />}>
+        <Row title={t('settings.channelHost')} tip={t('settings.channelTip')}>
+          <Select<string>
+            value={target}
+            onChange={setTarget}
+            options={[...recent.map((h) => ({ value: h.address, label: `${h.name} · ${h.address}` })), { value: '', label: t('settings.channelOnlyInternet') }]}
+          />
+          <Button size="sm" variant="primary" icon={<Activity size={15} />} onClick={() => setCheck(true)}>
+            {t('settings.channelRun')}
+          </Button>
+        </Row>
+      </Card>
+      <ChannelCheckModal open={check} address={target || undefined} onClose={() => setCheck(false)} />
+
+      <AdvancedCard title={t('settings.advAdapters')}>
+        <Row title={t('settings.advAdapters')} tip={t('settings.adaptersTip')} hint={candidates.length ? undefined : t('settings.adaptersEmpty')}>
+          <Button size="sm" variant="ghost" icon={<RefreshCw size={15} className={scanning ? 'spin' : undefined} />} disabled={scanning} onClick={() => void rescan()}>
+            {t('settings.adaptersScan')}
+          </Button>
+        </Row>
+        {candidates.map((c) => (
+          <Row key={c.name} title={<><Cable size={15} />{c.name}</>} hint={[c.description, c.ip].filter(Boolean).join(' · ') || undefined}>
+            <Switch checked={ns.extraAdapters.includes(c.name)} onChange={(v) => setAdapter(c.name, v)} label={c.name} />
+          </Row>
+        ))}
+      </AdvancedCard>
+
+      <AdvancedCard title={t('settings.advPackets')}>
+        <Row title={t('settings.packetSize')} tip={t('settings.packetSizeTip')}>
+          <Select<number>
+            value={packetSize}
+            onChange={(v) => void update({ stream: { packetSize: v } })}
+            options={[{ value: 0, label: t('common.auto') }, ...[1024, 1200, 1280, 1392].map((v) => ({ value: v, label: t('settings.bytes', { value: v }) }))]}
+          />
+        </Row>
+      </AdvancedCard>
+    </div>
+  )
+}
+
+/* ------------------------------- О программе ------------------------------- */
 
 function About() {
   const { t } = useTranslation()
@@ -562,55 +812,50 @@ function About() {
   const update = useApp((x) => x.updateSettings)
   return (
     <div className="settings-stack">
-      <div className="card card-pad">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginBottom: 14 }}>
+      <Card>
+        <div className="about-head">
           <div className="hero-logo" style={{ width: 52, height: 52, margin: 0 }}>
             <PixelLogo size={52} />
           </div>
           <div>
-            <div style={{ fontWeight: 700, fontSize: 18 }}>Streamly</div>
-            <div className="faint">{t('settings.version', { version: info?.version ?? '' })}</div>
+            <div className="about-name">Streamly</div>
+            <div className="muted">{t('settings.version', { version: info?.version ?? '' })}</div>
           </div>
         </div>
-        <p className="muted">{t('settings.aboutText')}</p>
-      </div>
+        <p className="card-text">{t('settings.aboutText')}</p>
+      </Card>
 
-      <div className="card card-pad">
-        <div className="section-title">
-          <Download size={14} />
-          {t('update.title')}
-        </div>
+      <Card title={t('update.title')} icon={<Download size={14} />}>
         <UpdatePanel />
-        <Row title={t('update.auto')} hint={t('update.autoHint')}>
+        <Row title={t('update.auto')} tip={t('update.autoHint')}>
           <Switch checked={auto} onChange={(v) => void update({ updates: { auto: v } })} />
         </Row>
-      </div>
+      </Card>
 
       <AdvancedCard title={t('settings.components')}>
-        <Row title="Moonlight">
+        <Row title={<><Cpu size={15} />Moonlight</>}>
           <span className={`pill ${info?.moonlightAvailable ? 'pill-success' : 'pill-danger'}`}>{info?.moonlightAvailable ? t('settings.bundled') : t('settings.notBundled')}</span>
         </Row>
-        <Row title="Apollo">
+        <Row title={<><Server size={15} />Apollo</>}>
           <span className={`pill ${info?.apolloInstalled ? 'pill-success' : info?.apolloBundled ? 'pill-accent' : 'pill-danger'}`}>
             {info?.apolloInstalled ? t('settings.installed') : info?.apolloBundled ? t('settings.notInstalledBundled') : t('settings.notBundled')}
           </span>
         </Row>
-        <div className="row-buttons" style={{ marginTop: 14 }}>
-          <Button size="sm" onClick={() => void api().openExternal('https://github.com/DenHaIz/Streamly')}>
-            Streamly
-          </Button>
-          <Button size="sm" onClick={() => void api().openExternal('https://github.com/ClassicOldSong/Apollo')}>
-            Apollo
-          </Button>
-          <Button size="sm" onClick={() => void api().openExternal('https://github.com/moonlight-stream/moonlight-qt')}>
-            Moonlight
-          </Button>
-          <Button size="sm" onClick={() => void api().openExternal('https://www.radmin-vpn.com/')}>
-            Radmin VPN
-          </Button>
-          <Button size="sm" onClick={() => void api().openExternal('https://www.zerotier.com/download/')}>
-            ZeroTier
-          </Button>
+        <div className="row-buttons card-foot">
+          {(
+            [
+              ['Streamly', 'https://github.com/DenHaIz/Streamly'],
+              ['Apollo', 'https://github.com/ClassicOldSong/Apollo'],
+              ['Moonlight', 'https://github.com/moonlight-stream/moonlight-qt'],
+              ['Radmin VPN', 'https://www.radmin-vpn.com/'],
+              ['NetBird', 'https://netbird.io/download'],
+              ['ZeroTier', 'https://www.zerotier.com/download/']
+            ] as const
+          ).map(([name, url]) => (
+            <Button key={name} size="sm" onClick={() => void api().openExternal(url)}>
+              {name}
+            </Button>
+          ))}
         </div>
       </AdvancedCard>
     </div>

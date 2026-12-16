@@ -55,7 +55,7 @@ describe('gamepad mapping wizard', () => {
     expect(normalizePadMappings({ [guid]: `${guid},Pad\nevil` })).toEqual({})
     const s = normalizeSettings({ nickname: 'A', deviceId: '00000000-0000-4000-8000-000000000000' } as unknown as Settings)
     expect(s.stream.padMappings).toEqual({})
-    expect(s.host.encoderPreset).toBe('latency')
+    expect(s.host.encoderPreset).toBe('auto')
   })
 })
 

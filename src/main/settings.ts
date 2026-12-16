@@ -147,6 +147,12 @@ export function normalizeSettings(s: Settings): Settings {
   const v5 = !(Number(s.schema) >= 6)
   const manual = (st?.bitrateKbps ?? 0) !== 0 || (!!s.hostQuality && typeof s.hostQuality === 'object' && Object.keys(s.hostQuality).length > 0)
   const autoIn = v5 && !manual ? true : st?.autoQuality
+  // Версия 6: в 0.7 появился режим трансляции хоста. Значения по умолчанию прежних версий (FEC «Обычная»,
+  // кодировщик «Мин. задержка», приоритет «Баланс») становятся «по режиму» — режим «Баланс» даёт то же самое.
+  const v6 = !(Number(s.schema) >= 7)
+  const lossAuto = v6 && (lossIn === 'normal' || lossIn === undefined) ? 'auto' : lossIn
+  const presetAuto = v6 && (presetIn === 'latency' || presetIn === undefined) ? 'auto' : presetIn
+  const priorityIn = v6 && (st?.priority === 'balanced' || st?.priority === undefined) ? 'auto' : st?.priority
   const display = typeof s.host?.display === 'string' ? s.host.display : legacyVirtual ? 'virtual' : d.host.display
   return {
     schema: SETTINGS_SCHEMA,
@@ -172,13 +178,14 @@ export function normalizeSettings(s: Settings): Settings {
       volume: clampInt(st?.volume, 0, 100, d.stream.volume),
       muteHostChat: bool(st?.muteHostChat, d.stream.muteHostChat),
       autoQuality: bool(autoIn, d.stream.autoQuality),
-      priority: oneOf(st?.priority, ['latency', 'balanced', 'quality'] as const, d.stream.priority),
+      priority: oneOf(priorityIn, ['auto', 'stable', 'latency', 'balanced', 'quality'] as const, d.stream.priority),
       hdr: bool(st?.hdr, d.stream.hdr),
       yuv444: bool(st?.yuv444, d.stream.yuv444),
       singleGamepad: bool(st?.singleGamepad, d.stream.singleGamepad),
       padMappings: normalizePadMappings(st?.padMappings)
     },
     host: {
+      mode: oneOf(s.host?.mode, ['stable', 'balanced', 'latency', 'quality'] as const, d.host.mode),
       maxPlayers: clampInt(s.host?.maxPlayers, 1, 4, d.host.maxPlayers),
       defaultPerms: normalizePerms(s.host?.defaultPerms, d.host.defaultPerms),
       // id монитора в Apollo — GUID в фигурных скобках.
@@ -187,8 +194,8 @@ export function normalizeSettings(s: Settings): Settings {
       maxBitrateKbps: maxBitrateIn === 0 || maxBitrateIn === -1 ? maxBitrateIn : clampInt(maxBitrateIn, 2000, 150000, d.host.maxBitrateKbps),
       keepHostAudio: bool(s.host?.keepHostAudio, d.host.keepHostAudio),
       chatRouting: bool(s.host?.chatRouting, d.host.chatRouting),
-      lossProtection: oneOf(lossIn, ['normal', 'high'] as const, d.host.lossProtection),
-      encoderPreset: oneOf(presetIn, ['latency', 'balanced', 'quality', 'custom'] as const, d.host.encoderPreset),
+      lossProtection: oneOf(lossAuto, ['auto', 'low', 'normal', 'high'] as const, d.host.lossProtection),
+      encoderPreset: oneOf(presetAuto, ['auto', 'latency', 'balanced', 'quality', 'custom'] as const, d.host.encoderPreset),
       encoderCustom: normalizeEncoder(s.host?.encoderCustom),
       notifyRequests: bool(s.host?.notifyRequests, d.host.notifyRequests),
       autoStartHosting: bool(s.host?.autoStartHosting, d.host.autoStartHosting),

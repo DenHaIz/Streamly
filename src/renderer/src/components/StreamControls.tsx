@@ -253,7 +253,7 @@ function GamepadRow() {
         <span className="sc-icon" />
         <div className="sc-main">
           <div className="sc-title">{t('settings.singleGamepad')}</div>
-          <div className="sc-hint">{t('settings.singleGamepadHint')}</div>
+          <div className="sc-hint">{t('settings.singleGamepadTip')}</div>
         </div>
         <Switch
           checked={single}
@@ -386,7 +386,11 @@ export function StreamStats({ withMoonlight }: { withMoonlight?: boolean }) {
       policy: s.client.policy,
       poorNetwork: s.client.poorNetwork,
       wifi: s.client.wifi,
-      relaySuspect: s.client.relaySuspect
+      relaySuspect: s.client.relaySuspect,
+      mode: s.client.mode,
+      via: s.client.via,
+      viaDirect: s.client.viaDirect,
+      pingSpikes: s.client.pingSpikes
     }))
   )
   const enc = c.policy?.encoder
@@ -413,6 +417,18 @@ export function StreamStats({ withMoonlight }: { withMoonlight?: boolean }) {
       value: enc ? [t(`host.encoders.${enc.vendor}`), [enc.av1 && 'AV1', enc.hevc && 'HEVC'].filter(Boolean).join(', ') || 'H.264'].join(' · ') : '—',
       tone: enc?.vendor === 'software' ? 'warn' : undefined
     },
+    ...(c.mode || c.via
+      ? [
+          {
+            // Режим и сеть: видно, под что подстроен поток и идёт ли он напрямую.
+            label: t('stats.path'),
+            value: [c.mode && t(`settings.modes.${c.mode}`), c.via && t(`settings.netNames.${c.via}`), c.viaDirect !== undefined && (c.viaDirect ? t('channel.direct') : t('channel.relayed')).toLowerCase()]
+              .filter(Boolean)
+              .join(' · '),
+            tone: c.viaDirect === false ? ('warn' as const) : undefined
+          }
+        ]
+      : []),
     {
       label: t('stats.network'),
       value: c.poorNetwork ? t('stats.losing') : c.congested ? t('stats.congested') : c.wifi ? t('stats.wifi') : t('stats.ok'),
@@ -439,8 +455,13 @@ export function StreamStats({ withMoonlight }: { withMoonlight?: boolean }) {
           </div>
         ))}
       </div>
-      {(c.relaySuspect || c.wifi || enc?.vendor === 'software') && (
+      {(c.relaySuspect || c.wifi || enc?.vendor === 'software' || c.pingSpikes) && (
         <div className="stats-tips">
+          {c.pingSpikes && (
+            <div className="sc-hint warn">
+              {t(c.pingSpikes.cause === 'line' ? 'stats.spikesLine' : c.pingSpikes.cause === 'route' ? 'stats.spikesRoute' : 'stats.spikes', { ms: c.pingSpikes.maxMs, count: c.pingSpikes.count })}
+            </div>
+          )}
           {c.relaySuspect && <div className="sc-hint warn">{t('stats.relayTip')}</div>}
           {c.wifi && <div className="sc-hint">{t('stats.wifiTip')}</div>}
           {enc?.vendor === 'software' && <div className="sc-hint warn">{t('stats.softwareTip')}</div>}

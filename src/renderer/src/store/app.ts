@@ -4,7 +4,7 @@ import { api } from '@/lib/bridge'
 import i18n, { setLanguage } from '@/i18n'
 import { playChime } from '@/lib/sound'
 
-export type SettingsTab = 'general' | 'stream' | 'host' | 'about'
+export type SettingsTab = 'general' | 'stream' | 'host' | 'net' | 'about'
 
 export type Screen = 'onboarding' | 'home' | 'host' | 'connect' | 'settings'
 

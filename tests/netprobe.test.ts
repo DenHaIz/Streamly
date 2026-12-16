@@ -239,7 +239,7 @@ describe('memory of the channel to a host', () => {
     })
     const old = normalizeSettings({ schema: 5, nickname: 'A', stream: { autoQuality: false } } as unknown as Settings)
     expect(old.stream.autoQuality).toBe(true)
-    expect(old.stream.priority).toBe('balanced')
+    expect(old.stream.priority).toBe('auto')
     // Кто выбрал качество сам (например, «Экономно» для слабого канала), автоподбор не получает.
     expect(normalizeSettings({ schema: 5, nickname: 'A', stream: { autoQuality: false, bitrateKbps: 6000, resolution: '720', fps: 60 } } as unknown as Settings).stream.autoQuality).toBe(false)
     expect(

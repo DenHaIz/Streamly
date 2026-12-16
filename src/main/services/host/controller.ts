@@ -35,6 +35,7 @@ import type { ApolloApi, ApolloClient } from '../apollo/api'
 import { ApolloError } from '../apollo/api'
 import { parseDisplayDevices, parseEncoder } from '../apollo/displays'
 import { AUTO_BITRATE_CAP_MAX, autoBitrateCap } from '@shared/quality'
+import { HOST_TUNING, hostEncoder, hostFec } from '@shared/modes'
 import type { RouterOptions, RouterState } from '../helper/helper'
 import type { ApolloInstallStatus, SetupOptions } from '../apollo/installer'
 import type { ElevatedResult } from '../../elevate'
@@ -184,8 +185,6 @@ const BUCKET_SIZE = 40
 const BUCKET_RATE = 8
 /** Уведомления о запросах с одного адреса не чаще раза в 5 с. */
 const NOTIFY_EVERY_MS = 5000
-/** Доля избыточных пакетов (FEC), %. Apollo по умолчанию — 20. */
-const FEC = { normal: 20, high: 30 } as const
 /**
  * Пресеты кодировщика. Apollo по умолчанию — самый быстрый (NVENC P1): на RTX 40/50 запас огромный,
  * и P3 даёт заметно более чистую картинку при почти той же задержке. Двухпроходное кодирование
@@ -200,10 +199,12 @@ const ENCODER_PRESETS = {
 
 /** Параметры Apollo для выбранного пресета кодировщика или ручной настройки. */
 function encoderConfig(h: HostSettings): Record<string, string> {
-  if (h.encoderPreset !== 'custom') {
+  const preset = hostEncoder(h)
+  if (preset !== 'custom') {
     return {
-      ...ENCODER_PRESETS[h.encoderPreset],
-      nvenc_twopass: 'quarter_res',
+      ...ENCODER_PRESETS[preset],
+      // Второй проход отключает только режим «Отклик» (и только при пресете «по режиму»).
+      nvenc_twopass: h.encoderPreset === 'auto' ? HOST_TUNING[h.mode].twoPass : 'quarter_res',
       amd_usage: 'ultralowlatency',
       amd_rc: 'vbr_latency',
       amd_preanalysis: 'disabled',
@@ -324,6 +325,8 @@ export class HostController extends EventEmitter {
   private readonly padsSent = new Map<string, string>()
   /** Потолок битрейта, который игроки получили последним (перераспределение при смене числа игроков). */
   private lastCap = 0
+  /** Потолок, режим и FEC, о которых игроки уже знают (policyUpdate). */
+  private lastPolicySig = ''
   /** UDP-замер канала и пинги игроков (через порт поиска). */
   private probe: ProbeHost | null = null
   /** Исходящий канал хоста не меньше этого, кбит/с: лучший замер канала до кого-то из игроков. */
@@ -651,9 +654,9 @@ export class HostController extends EventEmitter {
       dd_configuration_option: virtual ? (h.virtualOnly ? 'ensure_only_display' : 'ensure_primary') : 'disabled',
       output_name: virtual || h.display === 'primary' ? '' : h.display,
       // Потолок битрейта на игрока: Apollo кодирует каждому отдельный поток, а исходящий канал хоста общий.
-      max_bitrate: String(h.maxBitrateKbps === -1 ? AUTO_BITRATE_CAP_MAX : h.maxBitrateKbps),
+      max_bitrate: String(h.maxBitrateKbps === -1 ? Math.round(AUTO_BITRATE_CAP_MAX * HOST_TUNING[h.mode].capFactor) : h.maxBitrateKbps),
       // Избыточные пакеты: потеря части пакетов восстанавливается без пропуска кадра.
-      fec_percentage: String(FEC[h.lossProtection]),
+      fec_percentage: String(hostFec(h)),
       // Одновременных трансляций (в Sunshine по умолчанию одна). Лимит игроков держит сам Streamly,
       // поэтому здесь максимум: смена лимита в настройках не перезапускает Apollo.
       channels: '4',
@@ -1017,6 +1020,7 @@ export class HostController extends EventEmitter {
     this.padsInit = false
     this.padsSent.clear()
     this.lastCap = 0
+    this.lastPolicySig = ''
     this.uplinkLower = 0
     this.uplinkUpper = null
     // Служба Apollo нужна только на время хостинга: после перезагрузки ПК она сама не запустится.
@@ -1574,9 +1578,12 @@ export class HostController extends EventEmitter {
    */
   private autoCap(forJoin = false): number {
     const n = Math.max(1, this.admittedCount)
-    const table = autoBitrateCap(n)
+    // Режим трансляции двигает таблицу: «Стабильно» ×0,75, «Отклик» ×0,85, «Качество» ×1,5.
+    const factor = HOST_TUNING[this.d.settings.get().host.mode].capFactor
+    const table = Math.floor((autoBitrateCap(n) * factor) / 500) * 500
+    const max = Math.round(AUTO_BITRATE_CAP_MAX * factor)
     let cap = table
-    if (this.uplinkLower) cap = Math.max(cap, Math.min(AUTO_BITRATE_CAP_MAX, Math.floor((0.6 * this.uplinkLower) / n / 500) * 500))
+    if (this.uplinkLower) cap = Math.max(cap, Math.min(max, Math.floor((0.6 * this.uplinkLower) / n / 500) * 500))
     const up = this.uplinkUpper
     if (forJoin && up && Date.now() - up.at < UPLINK_MEMORY_MS) {
       const floor = Math.floor((table * 0.75) / 500) * 500
@@ -1614,7 +1621,8 @@ export class HostController extends EventEmitter {
       hostAudio: this.routingMode ? false : h.keepHostAudio,
       // «Авто»: потолок зависит от числа игроков на момент допуска (вместе с этим игроком).
       maxBitrateKbps: h.maxBitrateKbps === -1 ? this.autoCap(forJoin) : h.maxBitrateKbps,
-      fecPercent: FEC[h.lossProtection],
+      fecPercent: hostFec(h),
+      mode: h.mode,
       hostWidth: mode?.width ?? 0,
       hostHeight: mode?.height ?? 0,
       hostFps: mode?.fps ?? 0,
@@ -2048,11 +2056,16 @@ export class HostController extends EventEmitter {
   private rebalance(except?: Peer): void {
     if (this.phase !== 'running') return
     const policy = this.policy()
-    if (policy.maxBitrateKbps === this.lastCap) return
-    const first = this.lastCap === 0
+    // Режим трансляции тоже сообщаем сразу: игроки с «Как у хоста» подстроятся при следующем запуске потока.
+    const sig = `${policy.maxBitrateKbps}/${policy.mode}/${policy.fecPercent}`
+    if (sig === this.lastPolicySig) return
+    const first = this.lastPolicySig === ''
+    const capChanged = policy.maxBitrateKbps !== this.lastCap
     this.lastCap = policy.maxBitrateKbps
+    this.lastPolicySig = sig
     if (first) return
-    this.log(`bitrate cap per player: ${policy.maxBitrateKbps} kbps`)
+    if (capChanged) this.log(`bitrate cap per player: ${policy.maxBitrateKbps} kbps`)
+    else this.log(`stream mode: ${policy.mode}, fec ${policy.fecPercent}%`)
     for (const p of this.peers.values()) if (p.admitted && p !== except) this.send(p, { t: 'policyUpdate', policy })
   }
 

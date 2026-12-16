@@ -1,5 +1,7 @@
 import { AnimatePresence, motion, type HTMLMotionProps } from 'framer-motion'
-import { createContext, useContext, useEffect, useId, useRef, type ReactNode } from 'react'
+import { CircleHelp } from 'lucide-react'
+import { createContext, useContext, useEffect, useId, useRef, useState, type FocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 
 /** Заголовок строки настроек: переключатели и списки внутри берут его как подпись для экранного диктора. */
 const RowLabel = createContext<string | undefined>(undefined)
@@ -100,6 +102,128 @@ export function Slider({
   )
 }
 
+/**
+ * Подсказка при наведении (и при фокусе с клавиатуры): короткое пояснение, что меняет настройка.
+ * Рисуется поверх всего (портал в body), поэтому не обрезается карточками и раскрывающимися блоками.
+ */
+export function useTip(content?: ReactNode): {
+  props: {
+    onMouseEnter?: (e: MouseEvent<HTMLElement>) => void
+    onMouseLeave?: () => void
+    onFocus?: (e: FocusEvent<HTMLElement>) => void
+    onBlur?: () => void
+    'aria-describedby'?: string
+  }
+  node: ReactNode
+} {
+  const [pos, setPos] = useState<{ x: number; y: number; below: boolean } | null>(null)
+  const timer = useRef<number | undefined>(undefined)
+  const id = useId()
+  useEffect(() => () => window.clearTimeout(timer.current), [])
+  useEffect(() => {
+    if (!pos) return
+    // Прокрутка уводит элемент из-под подсказки: прячем.
+    const hide = (): void => setPos(null)
+    window.addEventListener('scroll', hide, true)
+    return () => window.removeEventListener('scroll', hide, true)
+  }, [pos])
+  if (!content) return { props: {}, node: null }
+  const show = (el: HTMLElement, delay: number): void => {
+    window.clearTimeout(timer.current)
+    timer.current = window.setTimeout(() => {
+      const r = el.getBoundingClientRect()
+      const below = r.top < 110
+      // Подсказка шириной до 300 px не должна вылезать за край окна.
+      const x = Math.min(Math.max(r.left + r.width / 2, 160), window.innerWidth - 160)
+      setPos({ x, y: below ? r.bottom + 8 : r.top - 8, below })
+    }, delay)
+  }
+  const hide = (): void => {
+    window.clearTimeout(timer.current)
+    setPos(null)
+  }
+  return {
+    props: {
+      onMouseEnter: (e) => show(e.currentTarget, 350),
+      onMouseLeave: hide,
+      // С клавиатуры — только когда фокус виден (Tab), а не после щелчка мышью.
+      onFocus: (e) => e.currentTarget.matches(':focus-visible') && show(e.currentTarget, 0),
+      onBlur: hide,
+      'aria-describedby': pos ? id : undefined
+    },
+    node: createPortal(
+      <AnimatePresence>
+        {pos && (
+          // Внешний блок ставит подсказку над элементом (или под ним), внутренний — только анимирует:
+          // анимация framer-motion переписывает transform и сбила бы сдвиг.
+          <div key="tip" className={`tooltip-pos ${pos.below ? 'below' : ''}`} style={{ left: pos.x, top: pos.y }}>
+            <motion.div
+              id={id}
+              role="tooltip"
+              className="tooltip"
+              initial={{ opacity: 0, y: pos.below ? -4 : 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.14 }}
+            >
+              {content}
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>,
+      document.body
+    )
+  }
+}
+
+/** Обёртка с подсказкой для любого содержимого. */
+export function Tip({ content, children, className }: { content?: ReactNode; children: ReactNode; className?: string }) {
+  const tip = useTip(content)
+  return (
+    <span className={`tip-anchor ${className ?? ''}`} {...tip.props}>
+      {children}
+      {tip.node}
+    </span>
+  )
+}
+
+type SegOption<T> = { value: T; label: ReactNode; tip?: ReactNode }
+
+function SegButton<T extends string>({
+  o,
+  active,
+  disabled,
+  layoutId,
+  onSelect,
+  onKeyDown
+}: {
+  o: SegOption<T>
+  active: boolean
+  disabled?: boolean
+  layoutId: string
+  onSelect: () => void
+  onKeyDown: (e: ReactKeyboardEvent<HTMLButtonElement>) => void
+}) {
+  const tip = useTip(o.tip)
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={active}
+      tabIndex={active ? 0 : -1}
+      disabled={disabled}
+      className={active ? 'active' : ''}
+      onClick={onSelect}
+      onKeyDown={onKeyDown}
+      {...tip.props}
+    >
+      {active && <motion.span layoutId={layoutId} className="seg-pill" transition={spring} />}
+      {o.label}
+      {tip.node}
+    </button>
+  )
+}
+
 export function Segmented<T extends string>({
   value,
   options,
@@ -107,7 +231,7 @@ export function Segmented<T extends string>({
   disabled
 }: {
   value: T
-  options: { value: T; label: ReactNode }[]
+  options: SegOption<T>[]
   onChange: (v: T) => void
   disabled?: boolean
 }) {
@@ -115,15 +239,13 @@ export function Segmented<T extends string>({
   return (
     <div className={`segmented ${disabled ? 'disabled' : ''}`} role="radiogroup" aria-disabled={disabled || undefined}>
       {options.map((o) => (
-        <button
+        <SegButton
           key={o.value}
-          type="button"
-          role="radio"
-          aria-checked={o.value === value}
-          tabIndex={o.value === value ? 0 : -1}
+          o={o}
+          active={o.value === value}
           disabled={disabled}
-          className={o.value === value ? 'active' : ''}
-          onClick={() => onChange(o.value)}
+          layoutId={`seg-${id}`}
+          onSelect={() => onChange(o.value)}
           onKeyDown={(e) => {
             // Стрелки — как у обычной группы переключателей.
             const dir = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0
@@ -135,10 +257,7 @@ export function Segmented<T extends string>({
             const btns = (e.currentTarget.parentElement?.querySelectorAll('button') ?? []) as NodeListOf<HTMLButtonElement>
             btns[(i + dir + options.length) % options.length]?.focus()
           }}
-        >
-          {o.value === value && <motion.span layoutId={`seg-${id}`} className="seg-pill" transition={spring} />}
-          {o.label}
-        </button>
+        />
       ))}
     </div>
   )
@@ -203,12 +322,36 @@ export function useLastNonNull<T>(value: T | null | undefined): T | null | undef
   return value ?? ref.current
 }
 
-export function Row({ title, hint, children }: { title: ReactNode; hint?: ReactNode; children: ReactNode }) {
+/**
+ * Строка настроек: короткое название, подсказка при наведении (tip) и, если нужно, постоянная строка под ним (hint) —
+ * только для того, что важно видеть сразу (предупреждения, текущее состояние).
+ */
+export function Row({
+  title,
+  hint,
+  tip,
+  children,
+  disabled,
+  stacked
+}: {
+  title: ReactNode
+  hint?: ReactNode
+  tip?: ReactNode
+  children: ReactNode
+  disabled?: boolean
+  /** Название сверху, управление на всю ширину (длинные переключатели режимов). */
+  stacked?: boolean
+}) {
+  const t = useTip(tip)
   return (
-    <div className="row" role="group" aria-label={typeof title === 'string' ? title : undefined}>
-      <div className="row-text">
-        <div className="row-title">{title}</div>
+    <div className={['row', disabled && 'row-disabled', stacked && 'row-stacked'].filter(Boolean).join(' ')} role="group" aria-label={typeof title === 'string' ? title : undefined}>
+      <div className="row-text" {...t.props}>
+        <div className="row-title">
+          {title}
+          {tip && <CircleHelp size={13} className="row-help" aria-hidden />}
+        </div>
         {hint && <div className="row-hint">{hint}</div>}
+        {t.node}
       </div>
       <RowLabel.Provider value={typeof title === 'string' ? title : undefined}>{children}</RowLabel.Provider>
     </div>

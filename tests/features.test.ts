@@ -199,8 +199,9 @@ describe('presets tuned for an RTX host', () => {
     } as unknown as Settings)
     expect(s.stream).toMatchObject(PRESETS.high)
     expect(s.host.maxBitrateKbps).toBe(-1)
-    // «Баланс» был умолчанием до 0.6: теперь умолчание Apollo (P1), как в 0.1.
-    expect(s.host.encoderPreset).toBe('latency')
+    // «Баланс» был умолчанием до 0.6: стал P1 (умолчание Apollo, как в 0.1), а с 0.7 — «по режиму» (режим «Баланс» — тот же P1).
+    expect(s.host.encoderPreset).toBe('auto')
+    expect(s.host.mode).toBe('balanced')
     expect(s.host.encoderCustom.nvPreset).toBe(3)
   })
 
@@ -214,13 +215,15 @@ describe('presets tuned for an RTX host', () => {
 
   it('0.5.1 settings: the high loss protection default turns back into normal, a fresh install starts with normal', () => {
     const base = { nickname: 'A', deviceId: '00000000-0000-4000-8000-000000000000' }
+    // «Высокая» по умолчанию из 0.5 стала обычной, а с 0.7 обычная — это «по режиму» (режим «Баланс» — те же 20%).
     expect(normalizeSettings({ ...base, schema: 3, host: { lossProtection: 'high', maxBitrateKbps: -1 } } as unknown as Settings).host).toMatchObject({
-      lossProtection: 'normal',
+      lossProtection: 'auto',
       maxBitrateKbps: -1
     })
     // Выбор, сделанный уже в новой версии, сохраняется.
     expect(normalizeSettings({ ...base, schema: 4, host: { lossProtection: 'high' } } as unknown as Settings).host.lossProtection).toBe('high')
-    expect(normalizeSettings({ ...base } as unknown as Settings).host.lossProtection).toBe('normal')
+    expect(normalizeSettings({ ...base, schema: 7, host: { lossProtection: 'normal' } } as unknown as Settings).host.lossProtection).toBe('normal')
+    expect(normalizeSettings({ ...base } as unknown as Settings).host.lossProtection).toBe('auto')
   })
 
   it('never streams more FPS than the player screen shows', () => {

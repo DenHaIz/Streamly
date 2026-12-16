@@ -370,7 +370,7 @@ function Dashboard({ host }: { host: HostState }) {
             <div style={{ display: 'grid', gap: 8 }}>
               {host.addresses.map((a) => (
                 <div key={a.ip}>
-                  <div className="faint" style={{ fontSize: 12, marginBottom: 4 }}>
+                  <div className="faint" style={{ fontSize: 'var(--fs-xs)', marginBottom: 4 }}>
                     {a.kind === 'zerotier' ? 'ZeroTier' : 'Radmin VPN'}
                   </div>
                   <CopyAddress address={a.ip} />
@@ -380,7 +380,7 @@ function Dashboard({ host }: { host: HostState }) {
           ) : (
             host.address && <CopyAddress address={host.address} />
           )}
-          <p className="faint" style={{ margin: '10px 0 0', fontSize: 12.5 }}>
+          <p className="faint" style={{ margin: '10px 0 0', fontSize: 'var(--fs-sm)' }}>
             {t('host.addressHint')}
           </p>
         </motion.div>
@@ -577,12 +577,12 @@ export const RequestCard = memo(function RequestCard({ r }: { r: JoinRequestView
         <div className="player-name">
           <span className="name-text">{r.nickname}</span>
           {!r.known && (
-            <span className="pill pill-warning" style={{ height: 20, fontSize: 11.5 }} title={t('host.newDeviceHint')}>
+            <span className="pill pill-warning" style={{ height: 20, fontSize: 'var(--fs-xs)' }} title={t('host.newDeviceHint')}>
               {t('host.newDevice')}
             </span>
           )}
         </div>
-        <div className="faint" style={{ fontSize: 12.5 }}>
+        <div className="faint" style={{ fontSize: 'var(--fs-sm)' }}>
           {r.address}
         </div>
       </div>
@@ -884,7 +884,7 @@ function AudioBanner({ host }: { host: HostState }) {
 export function RttBadge({ ms }: { ms: number }) {
   const { t } = useTranslation()
   const tone = ms <= 40 ? 'good' : ms <= 80 ? 'mid' : 'bad'
-  return <span className={`rtt ${tone} faint`} style={{ fontSize: 12, marginLeft: 8 }}>{t('host.latency', { ms })}</span>
+  return <span className={`rtt ${tone} faint`} style={{ fontSize: 'var(--fs-xs)', marginLeft: 8 }}>{t('host.latency', { ms })}</span>
 }
 
 /** Установка ViGEmBus в одно нажатие (скрипт Apollo с правами администратора). */

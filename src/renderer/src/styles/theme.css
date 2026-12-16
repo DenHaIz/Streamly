@@ -5,6 +5,17 @@
   --radius-sm: 10px;
   --radius: 14px;
   --radius-lg: 22px;
+  /* Шкала отступов: везде одни и те же шаги. */
+  --space-xs: 4px;
+  --space-s: 8px;
+  --space-m: 12px;
+  --space-l: 16px;
+  --space-xl: 20px;
+  --space-2xl: 24px;
+  /* Шкала текста: мельче 13px не бывает. */
+  --fs-xs: 13px;
+  --fs-sm: 13.5px;
+  --fs-base: 14.5px;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --theme-transition: background-color 0.45s var(--ease), color 0.45s var(--ease), border-color 0.45s var(--ease),
     box-shadow 0.45s var(--ease);
@@ -31,7 +42,7 @@
   --border-strong: rgba(20, 24, 40, 0.16);
   --text: #141824;
   --text-muted: #5d6478;
-  --text-faint: #687084;
+  --text-faint: #5b6276;
   --accent-soft: rgba(108, 92, 255, 0.12);
   --accent-text: #5443f0;
   --success-soft: rgba(34, 197, 94, 0.14);
@@ -56,8 +67,8 @@
   --border: rgba(255, 255, 255, 0.07);
   --border-strong: rgba(255, 255, 255, 0.14);
   --text: #eceef5;
-  --text-muted: #9aa1b5;
-  --text-faint: #7d8499;
+  --text-muted: #a9b0c3;
+  --text-faint: #9097ab;
   --accent-soft: rgba(123, 97, 255, 0.18);
   --accent-text: #a99cff;
   --success-soft: rgba(34, 197, 94, 0.16);
@@ -83,7 +94,7 @@ body,
 
 body {
   font-family: var(--font);
-  font-size: 14px;
+  font-size: var(--fs-base);
   line-height: 1.45;
   color: var(--text);
   background: var(--bg);
@@ -242,16 +253,16 @@ textarea {
 }
 
 .card-pad {
-  padding: 20px;
+  padding: var(--space-xl);
 }
 
 .section-title {
-  font-size: 12px;
+  font-size: var(--fs-xs);
   font-weight: 650;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
-  color: var(--text-faint);
-  margin: 0 0 12px;
+  color: var(--text-muted);
+  margin: 0 0 var(--space-m);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -343,7 +354,7 @@ textarea {
 .btn-sm {
   height: 32px;
   padding: 0 12px;
-  font-size: 13px;
+  font-size: var(--fs-sm);
   border-radius: 10px;
 }
 
@@ -371,11 +382,11 @@ textarea {
 
 .field-label {
   font-weight: 600;
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 
 .field-hint {
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   color: var(--text-faint);
 }
 
@@ -420,7 +431,7 @@ textarea {
   padding: 0 14px;
   border-radius: 9px;
   font-weight: 550;
-  font-size: 13px;
+  font-size: var(--fs-sm);
   color: var(--text-muted);
   transition: color 0.25s var(--ease);
   display: inline-flex;
@@ -481,8 +492,10 @@ textarea {
 .row {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 14px 0;
+  gap: var(--space-l);
+  min-height: 60px;
+  padding: var(--space-m) 0;
+  box-sizing: border-box;
   border-bottom: 1px solid var(--border);
 }
 
@@ -500,9 +513,10 @@ textarea {
 }
 
 .row-hint {
-  font-size: 12.5px;
-  color: var(--text-faint);
-  margin-top: 2px;
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+  margin-top: var(--space-xs);
+  line-height: 1.4;
 }
 
 .select {
@@ -539,7 +553,7 @@ textarea {
   height: 26px;
   padding: 0 10px;
   border-radius: 99px;
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   font-weight: 560;
   background: var(--surface-2);
   color: var(--text-muted);
@@ -720,4 +734,70 @@ html[data-idle] *::after {
 .slider:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+/* Подсказки при наведении. */
+.tooltip-pos {
+  position: fixed;
+  z-index: 1000;
+  pointer-events: none;
+  transform: translate(-50%, -100%);
+}
+
+.tooltip-pos.below {
+  transform: translate(-50%, 0);
+}
+
+.tooltip {
+  width: max-content;
+  max-width: 300px;
+  padding: var(--space-s) var(--space-m);
+  border-radius: 10px;
+  background: var(--surface-solid);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-lg);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  font-weight: 450;
+  line-height: 1.45;
+  text-align: left;
+  white-space: normal;
+}
+
+.tooltip .tip-line {
+  display: block;
+}
+
+.tooltip .tip-meta {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.tip-anchor {
+  display: inline-flex;
+  align-items: center;
+}
+
+.row-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.row-help {
+  flex: none;
+  color: var(--text-faint);
+  opacity: 0.6;
+  transition: opacity 0.2s var(--ease);
+}
+
+.row-text:hover .row-help {
+  opacity: 1;
+  color: var(--accent-text);
+}
+
+.row-disabled .row-text {
+  opacity: 0.55;
 }

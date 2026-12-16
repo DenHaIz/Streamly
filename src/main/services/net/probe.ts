@@ -14,6 +14,7 @@ import {
   PROBE_STEP_MS,
   probeOutcome,
   probeRates,
+  QUEUE_LIMIT_MS,
   stepDurationMs,
   stepOk,
   type ProbeOutcome,
@@ -336,7 +337,7 @@ export async function measureChannel(
   const rates = probeRates(targetKbps)
   const first = await runSteps(pc, ask, rates, 0, cancelled)
   let best = first
-  let used = first?.outcome.steps.length ?? 0
+  let used = first?.asked ?? 0
   // Не прошла даже первая, самая медленная ступень: на домашнем канале это почти всегда мгновение, а не канал —
   // NetBird или Tailscale как раз переходят с ретранслятора на прямой путь, Wi-Fi ищет сети, у хоста всплеск.
   // По такому замеру вся игра шла бы на минимуме (подъём качества не выше замера), поэтому пробуем ещё раз
@@ -345,7 +346,7 @@ export async function measureChannel(
     await sleep(opts.retryPauseMs ?? 1000)
     if (cancelled()) return first.outcome
     const second = await runSteps(pc, ask, rates.slice(0, PROBE_MAX_STEPS - 1 - CONFIRMS), RETRY_ID, cancelled)
-    used += second?.outcome.steps.length ?? 0
+    used += second?.asked ?? 0
     if (second && second.outcome.capacityKbps > first.outcome.capacityKbps) best = second
     best = { ...best!, outcome: { ...best!.outcome, retried: true, firstKbps: first.outcome.capacityKbps } }
   }
@@ -379,12 +380,15 @@ async function runSteps(
   rates: number[],
   firstId: number,
   cancelled: () => boolean
-): Promise<{ outcome: ProbeOutcome; base: number } | null> {
+): Promise<{ outcome: ProbeOutcome; base: number; asked: number } | null> {
   const results: StepResult[] = []
   let base: number | undefined
+  let asked = 0
+  let repeated = false
+  let repeatedKbps: number | undefined
   for (let i = 0; i < rates.length; i++) {
     if (cancelled()) return null
-    const id = firstId + i
+    const id = firstId + asked++
     pc.expect(id)
     const r = await ask(id, rates[i], PROBE_STEP_MS)
     if (!r || cancelled()) break
@@ -394,11 +398,21 @@ async function runSteps(
     // Основа очереди — первая (медленная) ступень.
     if (base === undefined) base = medianDelay(samples)
     const res = analyzeStep(r.kbps, r.sent, samples, base ?? 0, PROBE_STEP_MS)
+    if (res.received > 0 && results.length > 0 && !stepOk(res, results[0].loss) && !repeated && res.queueMs <= QUEUE_LIMIT_MS) {
+      // Ступень не прошла только по потерям, очередь не выросла: это может быть случайная пачка потерь (кабель тоже
+      // теряет пакеты раз в несколько секунд), а не предел канала. На стенде по проводу 3% потерь на 9,6 Мбит/с
+      // остановили замер гигабитного канала на 8,5 — вся игра пошла в 720p. Повторяем ступень один раз за замер:
+      // ограничитель скорости провайдера (режет без очереди) отрежет и повтор.
+      repeated = true
+      repeatedKbps = r.kbps
+      i--
+      continue
+    }
     results.push(res)
     if (res.received === 0 || !stepOk(res, results[0].loss)) break
     // Хост ограничил скорость (кто-то уже играет): выше мерить нечем.
     if (r.kbps < rates[i]) break
   }
   const outcome = probeOutcome(results)
-  return outcome ? { outcome, base: base ?? 0 } : null
+  return outcome ? { outcome: repeatedKbps ? { ...outcome, repeatedKbps } : outcome, base: base ?? 0, asked } : null
 }

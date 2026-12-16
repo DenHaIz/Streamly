@@ -429,3 +429,55 @@ describe('codec choice', () => {
     expect(naturalBitrate(1920, 1080, 60)).toBe(20000)
   })
 })
+
+describe('probe step repeat on random loss', () => {
+  /** Чистый канал 200 Мбит/с; lossAt — на какой по счёту ступени (с 0) потерять долю пакетов без очереди. */
+  async function measure(o: { lossAt?: number[]; loss?: number; policerKbps?: number }) {
+    const store = new Map<number, ProbeSample[]>()
+    const asked: { id: number; kbps: number }[] = []
+    const pc = { expect: (id: number) => store.set(id, []), samples: (id: number) => store.get(id) ?? [] } as unknown as ProbeClient
+    const out = await measureChannel(
+      pc,
+      async (id, kbps, ms) => {
+        const n = asked.length
+        asked.push({ id, kbps })
+        const b = bottleneck(kbps, 200000, { ms: Math.min(ms, 2000) })
+        let samples = b.samples
+        // Ограничитель скорости: всё выше policerKbps отбрасывается сразу, без очереди.
+        if (o.policerKbps && kbps > o.policerKbps) samples = samples.filter((_, i) => i % Math.ceil(kbps / (kbps - o.policerKbps!)) !== 0)
+        if (o.lossAt?.includes(n)) samples = samples.filter((_, i) => i % Math.round(1 / (o.loss ?? 0.04)) !== 0)
+        store.set(id, samples)
+        return { sent: b.sent, kbps }
+      },
+      probeTarget(20000, 20),
+      () => false,
+      { retryPauseMs: 0, share: (uneven) => (uneven ? 0.68 : 0.8) }
+    )
+    return { out: out!, asked }
+  }
+
+  it('repeats a step that failed on losses alone and goes on (wire: one burst of losses at 9.6 Mbit/s)', async () => {
+    const { out, asked } = await measure({ lossAt: [1], loss: 0.04 })
+    expect(asked[1].kbps).toBe(asked[2].kbps)
+    expect(new Set(asked.map((a) => a.id)).size).toBe(asked.length)
+    expect(out.saturated).toBe(false)
+    expect(out.capacityKbps).toBe(39322)
+    expect(out.confirmed).toBe(true)
+    expect(out.repeatedKbps).toBe(9600)
+  })
+
+  it('a rate policer that drops without a queue fails the repeat too', async () => {
+    const { out, asked } = await measure({ policerKbps: 8000 })
+    expect(asked[1].kbps).toBe(asked[2].kbps)
+    expect(out.saturated).toBe(true)
+    expect(out.capacityKbps).toBeLessThan(9600)
+  })
+
+  it('repeats only once per measurement', async () => {
+    const { out, asked } = await measure({ lossAt: [1, 3], loss: 0.05 })
+    const rates = asked.filter((a) => a.id < 32).map((a) => a.kbps)
+    expect(rates.length).toBe(new Set(rates).size + 1)
+    expect(out.saturated).toBe(true)
+    expect(out.capacityKbps).toBeGreaterThanOrEqual(9600)
+  })
+})

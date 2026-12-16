@@ -739,7 +739,7 @@ export class ClientController extends EventEmitter {
       this.set({ mode })
       this.log(`stream mode: ${mode}${chosen.priority === 'auto' ? ' (as the host)' : ''}`)
     }
-    if (codec !== chosen.codec) this.log(`codec: ${codec}${constrained ? ' (bitrate limited by the channel)' : ''}`)
+    if (codec !== chosen.codec) this.log(`codec: ${codec}${constrained ? ' (bitrate below natural for the size: channel or host cap)' : ''}`)
     // Через ZeroTier Moonlight считает сеть локальной и взял бы пакеты по 1392 байта: ZeroTier порезал бы их
     // на два фрагмента. NetBird, Tailscale и другие сети на WireGuard — MTU 1280–1420: там пакет как в Radmin, 1024.
     // Размер, выбранный вручную, не трогаем.
@@ -1066,7 +1066,7 @@ export class ClientController extends EventEmitter {
       const retry = udp.retried ? `; retried, first try ${Math.round((udp.firstKbps ?? 0) / 100) / 10} Mbit/s` : ''
       const confirm = udp.confirms?.length ? `; hold 2 s ${udp.confirms.map(step).join(' ')} ${udp.confirmed ? 'ok' : 'failed'}` : ''
       this.log(
-        `udp probe: ${speedMbps.toFixed(1)} Mbit/s${udp.saturated ? '' : ' or more'} (base loss ${udp.baseLossPct}%${spread}; ${steps}${retry}${confirm})${udp.uneven ? ' uneven channel,' : ''} -> ${probeKbps} kbps`
+        `udp probe: ${speedMbps.toFixed(1)} Mbit/s${udp.saturated ? '' : ' or more'} (base loss ${udp.baseLossPct}%${spread}; ${steps}${udp.repeatedKbps ? `; ${(udp.repeatedKbps / 1000).toFixed(1)} repeated after losses without a queue` : ''}${retry}${confirm})${udp.uneven ? ' uneven channel,' : ''} -> ${probeKbps} kbps`
       )
     } else {
       const mbps = await this.measureTcp(attempt)

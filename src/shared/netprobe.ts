@@ -157,6 +157,8 @@ export interface ProbeOutcome {
   confirmed?: boolean
   /** Канал неровный: доля под видео меньше (см. CLIENT_TUNING.unevenShare). */
   uneven?: boolean
+  /** Ступень с этой скоростью не прошла только по потерям (без очереди) и была повторена. */
+  repeatedKbps?: number
 }
 
 /**

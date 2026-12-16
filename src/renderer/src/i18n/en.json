@@ -687,6 +687,7 @@
     "reconnecting": "Connection dropped — reconnecting…",
     "poorNetworkAuto": "The connection is losing packets. If it continues, quality will drop automatically.",
     "autoLowered": "Auto quality lowered the quality because of a poor connection.",
+    "poorNotBitrate": "The connection is losing packets. Lowering the quality did not help — the losses are not from the bitrate, so the quality stays.",
     "gamepadTitle": "Gamepad doubled or stuck?",
     "gamepadHint": "Reconnecting restarts the stream for a couple of seconds",
     "gamepadOff": "The host turned your gamepad off",
@@ -742,6 +743,7 @@
     "codec": "Codec",
     "path": "Mode and network",
     "spikes": "Ping to the host jumps up to {{ms}} ms ({{count}} times a minute).",
+    "lossNotBitrate": "Frames are lost just as often at a lower bitrate: the line is to blame, not the speed. Usually it is Wi-Fi — a cable, 5 GHz or a spot closer to the router will help.",
     "spikesLine": "Ping jumps up to {{ms}} ms to the internet too: your line is the problem — downloads, Wi-Fi or the ISP.",
     "spikesRoute": "Ping to the host jumps up to {{ms}} ms while the internet is steady: the network path is to blame. Try another network (Settings → Network) or ask the host for Stable mode."
   },

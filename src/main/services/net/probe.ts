@@ -2,13 +2,19 @@ import { randomBytes } from 'node:crypto'
 import { createSocket, type RemoteInfo, type Socket } from 'node:dgram'
 import {
   analyzeStep,
+  confirmOutcome,
+  isUneven,
   medianDelay,
+  PROBE_BUDGET_MS,
+  PROBE_CONFIRM_MS,
+  PROBE_HOST_MAX_STEP_MS,
   PROBE_MAX_KBPS,
   PROBE_MAX_STEPS,
   PROBE_PACKET,
   PROBE_STEP_MS,
   probeOutcome,
   probeRates,
+  stepDurationMs,
   stepOk,
   type ProbeOutcome,
   type ProbeSample,
@@ -51,6 +57,8 @@ interface HostPeer {
   port?: number
   busy: boolean
   steps: number
+  /** Сколько мс ступеней ушло в текущем замере. */
+  stepMs: number
   pingCount: number
   pingWindow: number
 }
@@ -68,7 +76,7 @@ export class ProbeHost {
   open(address: string, prev?: string): string {
     if (prev) this.peers.delete(prev)
     const token = randomBytes(12).toString('base64url').slice(0, TOKEN_LEN)
-    this.peers.set(token, { address: plain(address), busy: false, steps: 0, pingCount: 0, pingWindow: 0 })
+    this.peers.set(token, { address: plain(address), busy: false, steps: 0, stepMs: 0, pingCount: 0, pingWindow: 0 })
     return token
   }
 
@@ -108,13 +116,16 @@ export class ProbeHost {
   /** Сколько ступеней осталось этому игроку в текущем замере. */
   canStep(token: string): boolean {
     const p = this.peers.get(token)
-    return !!p && !!p.port && !p.busy && p.steps < PROBE_MAX_STEPS
+    return !!p && !!p.port && !p.busy && p.steps < PROBE_MAX_STEPS && p.stepMs < PROBE_BUDGET_MS
   }
 
   /** Новый замер (раз в 20 с — следит хост): счётчик ступеней с нуля. */
   resetSteps(token: string): void {
     const p = this.peers.get(token)
-    if (p) p.steps = 0
+    if (p) {
+      p.steps = 0
+      p.stepMs = 0
+    }
   }
 
   /**
@@ -128,7 +139,9 @@ export class ProbeHost {
     p.busy = true
     p.steps++
     const rate = Math.max(500, Math.min(PROBE_MAX_KBPS, kbps))
-    const dur = Math.max(100, Math.min(1000, ms))
+    // Не длиннее 2 с (проверочная ступень) и не больше 8 с ступеней на замер.
+    const dur = Math.max(100, Math.min(PROBE_HOST_MAX_STEP_MS, ms, PROBE_BUDGET_MS - p.stepMs))
+    p.stepMs += dur
     const perMs = rate / (PROBE_PACKET * 8)
     const template = Buffer.alloc(PROBE_PACKET)
     MAGIC.copy(template)
@@ -297,27 +310,71 @@ export type AskStep = (id: number, kbps: number, ms: number) => Promise<{ sent: 
  * Замер канала ступенями: от 6 Мбит/с, пока ступень проходит (почти без потерь и без роста очереди)
  * и пока не набрана цель. Возвращает null, если не пришло ни одного пакета (UDP не проходит).
  */
+export interface MeasureOptions {
+  /** Доля канала под видео (по режиму; uneven — неровный канал): с этой скоростью идёт проверочная ступень. Нет — без проверки. */
+  share?: (uneven: boolean) => number
+  retryPauseMs?: number
+}
+
+/** Номера ступеней: первая попытка с 0, повтор с 16, проверочные с 32 (хост начинает новый замер только на 0). */
+const RETRY_ID = 16
+const CONFIRM_ID = 32
+const CONFIRMS = 2
+
 export async function measureChannel(
   pc: ProbeClient,
   ask: AskStep,
   targetKbps: number,
   cancelled: () => boolean,
-  retryPauseMs = 1000
+  opts: MeasureOptions = {}
 ): Promise<ProbeOutcome | null> {
-  const first = await runSteps(pc, ask, probeRates(targetKbps), 0, cancelled)
+  const rates = probeRates(targetKbps)
+  const first = await runSteps(pc, ask, rates, 0, cancelled)
+  let best = first
+  let used = first?.outcome.steps.length ?? 0
   // Не прошла даже первая, самая медленная ступень: на домашнем канале это почти всегда мгновение, а не канал —
   // NetBird или Tailscale как раз переходят с ретранслятора на прямой путь, Wi-Fi ищет сети, у хоста всплеск.
   // По такому замеру вся игра шла бы на минимуме (подъём качества не выше замера), поэтому пробуем ещё раз
   // (у хоста на это хватает ступеней: первый замер потратил одну) и берём лучший результат.
-  if (!first || first.saturated === false || first.steps.length !== 1 || cancelled()) return first
-  await sleep(retryPauseMs)
-  if (cancelled()) return first
-  const second = await runSteps(pc, ask, probeRates(targetKbps).slice(0, PROBE_MAX_STEPS - 1), 16, cancelled)
-  const best = second && second.capacityKbps > first.capacityKbps ? second : first
-  return { ...best, retried: true, firstKbps: first.capacityKbps }
+  if (first && first.outcome.saturated && first.outcome.steps.length === 1 && !cancelled()) {
+    await sleep(opts.retryPauseMs ?? 1000)
+    if (cancelled()) return first.outcome
+    const second = await runSteps(pc, ask, rates.slice(0, PROBE_MAX_STEPS - 1 - CONFIRMS), RETRY_ID, cancelled)
+    used += second?.outcome.steps.length ?? 0
+    if (second && second.outcome.capacityKbps > first.outcome.capacityKbps) best = second
+    best = { ...best!, outcome: { ...best!.outcome, retried: true, firstKbps: first.outcome.capacityKbps } }
+  }
+  if (!best || cancelled()) return best?.outcome ?? null
+  let out: ProbeOutcome = { ...best.outcome, uneven: isUneven(best.outcome) }
+  if (!opts.share) return out
+  const share = opts.share(!!out.uneven)
+  for (let k = 0; k < CONFIRMS && used < PROBE_MAX_STEPS; k++, used++) {
+    const rate = Math.round(out.capacityKbps * share)
+    if (rate < PROBE_MIN_CONFIRM_KBPS) break
+    const id = CONFIRM_ID + k
+    pc.expect(id)
+    const r = await ask(id, rate, PROBE_CONFIRM_MS)
+    if (cancelled()) return null
+    // Хост не дал ступень (старый хост: кончились ступени) — остаёмся с тем, что есть.
+    if (!r || r.sent === 0) break
+    await sleep(200)
+    const res = analyzeStep(r.kbps, r.sent, pc.samples(id), best.base, stepDurationMs(r.kbps, r.sent, PROBE_CONFIRM_MS))
+    out = confirmOutcome(out, res, share)
+    if (out.confirmed) break
+  }
+  return out
 }
 
-async function runSteps(pc: ProbeClient, ask: AskStep, rates: number[], firstId: number, cancelled: () => boolean): Promise<ProbeOutcome | null> {
+/** Проверять скорость ниже этой нет смысла: видео и так пойдёт на наименьшем битрейте. */
+const PROBE_MIN_CONFIRM_KBPS = 3000
+
+async function runSteps(
+  pc: ProbeClient,
+  ask: AskStep,
+  rates: number[],
+  firstId: number,
+  cancelled: () => boolean
+): Promise<{ outcome: ProbeOutcome; base: number } | null> {
   const results: StepResult[] = []
   let base: number | undefined
   for (let i = 0; i < rates.length; i++) {
@@ -337,5 +394,6 @@ async function runSteps(pc: ProbeClient, ask: AskStep, rates: number[], firstId:
     // Хост ограничил скорость (кто-то уже играет): выше мерить нечем.
     if (r.kbps < rates[i]) break
   }
-  return probeOutcome(results)
+  const outcome = probeOutcome(results)
+  return outcome ? { outcome, base: base ?? 0 } : null
 }

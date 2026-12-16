@@ -4,6 +4,7 @@ import {
   bitrateForCapacity,
   chooseCodec,
   CongestionWatch,
+  confirmOutcome,
   naturalBitrate,
   PROBE_PACKET,
   PROBE_STEP_MS,
@@ -24,14 +25,19 @@ import type { Settings } from '../src/shared/types'
  * Канал с узким местом: ступень со скоростью rate через канал capKbps. Пока rate ≤ cap — всё доходит
  * с постоянной задержкой; выше — очередь растёт, а то, что не влезло в буфер (bufferMs), теряется.
  */
-function bottleneck(rate: number, capKbps: number, opts: { randomLoss?: number; bufferMs?: number; delay?: number; jitter?: number } = {}): { sent: number; samples: ProbeSample[] } {
-  const sent = Math.floor((rate * PROBE_STEP_MS) / (PROBE_PACKET * 8))
+function bottleneck(
+  rate: number,
+  capKbps: number,
+  opts: { randomLoss?: number; bufferMs?: number; delay?: number; jitter?: number; ms?: number } = {}
+): { sent: number; samples: ProbeSample[] } {
+  const stepMs = opts.ms ?? PROBE_STEP_MS
+  const sent = Math.floor((rate * stepMs) / (PROBE_PACKET * 8))
   const samples: ProbeSample[] = []
   const service = (PROBE_PACKET * 8) / capKbps // мс на пакет
   const buffer = opts.bufferMs ?? 150
   let free = 0
   for (let i = 0; i < sent; i++) {
-    const sentAt = (i * PROBE_STEP_MS) / sent
+    const sentAt = (i * stepMs) / sent
     if (opts.randomLoss && (i * 7919) % 100 < opts.randomLoss * 100) continue
     const start = Math.max(sentAt, free)
     if (start - sentAt > buffer) continue
@@ -162,7 +168,7 @@ describe('probe retry', () => {
       },
       probeTarget(20000, 20),
       () => false,
-      0
+      { retryPauseMs: 0 }
     )
     return { out: out!, asked }
   }
@@ -187,6 +193,106 @@ describe('probe retry', () => {
     expect(normal.out.retried).toBeUndefined()
     expect(normal.asked.every((id) => id < 16)).toBe(true)
   })
+})
+
+describe('probe confirm step', () => {
+  /**
+   * Канал, который отдаёт пачку быстро, а держит медленно (Wi-Fi, ретранслятор, шейпер провайдера):
+   * первые burstMs мс — burstKbps, дальше — sustainedKbps.
+   */
+  async function measure(o: { burstKbps: number; sustainedKbps: number; burstMs?: number; jitter?: number; randomLoss?: number; hostMaxMs?: number; share?: number }) {
+    const store = new Map<number, ProbeSample[]>()
+    const asked: { id: number; kbps: number; ms: number }[] = []
+    const pc = { expect: (id: number) => store.set(id, []), samples: (id: number) => store.get(id) ?? [] } as unknown as ProbeClient
+    const out = await measureChannel(
+      pc,
+      async (id, kbps, ms) => {
+        const dur = Math.min(ms, o.hostMaxMs ?? 2000)
+        asked.push({ id, kbps, ms: dur })
+        const cap = dur > (o.burstMs ?? 600) ? o.sustainedKbps : o.burstKbps
+        const b = bottleneck(kbps, cap, { bufferMs: 80, ms: dur, jitter: o.jitter, randomLoss: o.randomLoss })
+        store.set(id, b.samples)
+        return { sent: b.sent, kbps }
+      },
+      probeTarget(20000, 20),
+      () => false,
+      { retryPauseMs: 0, share: (uneven) => (uneven ? 0.68 : (o.share ?? 0.8)) }
+    )
+    return { out: out!, asked }
+  }
+
+  it('holds the found rate for 2 s and keeps the estimate when the channel sustains it', async () => {
+    const { out, asked } = await measure({ burstKbps: 200000, sustainedKbps: 200000 })
+    expect(out.confirmed).toBe(true)
+    expect(out.capacityKbps).toBe(39322)
+    expect(out.uneven).toBe(false)
+    const c = asked.filter((a) => a.id >= 32)
+    expect(c).toHaveLength(1)
+    expect(c[0].ms).toBe(2000)
+    // Проверка — на той скорости, что пойдёт видео: 80% канала.
+    expect(c[0].kbps).toBe(Math.round(39322 * 0.8))
+  })
+
+  it('brings a burst-only estimate down to what the channel holds (laptop on office Wi-Fi)', async () => {
+    // Короткие ступени видят 30 Мбит/с, а держит канал 7.
+    const { out, asked } = await measure({ burstKbps: 30000, sustainedKbps: 7000 })
+    expect(out.confirms!.length).toBeGreaterThanOrEqual(1)
+    expect(out.capacityKbps * 0.8).toBeLessThanOrEqual(7000)
+    expect(out.capacityKbps * 0.8).toBeGreaterThan(4000)
+    expect(bitrateForCapacity(out.capacityKbps, 20, 'balanced')).toBeLessThanOrEqual(5000)
+    // Не больше 10 ступеней на замер (лимит хоста) и не больше 8 с ступеней.
+    expect(asked.length).toBeLessThanOrEqual(10)
+    expect(asked.reduce((t, a) => t + a.ms, 0)).toBeLessThanOrEqual(8000)
+  })
+
+  it('does not lower the estimate for random Wi-Fi losses without a queue, but marks the channel uneven', () => {
+    const o = { capacityKbps: 9600, saturated: true, baseLossPct: 0, steps: [] }
+    const step = (loss: number, queueMs: number) => ({ rateKbps: 4800, sent: 1000, received: Math.round(1000 * (1 - loss)), loss, queueMs, deliveredKbps: Math.round(4800 * (1 - loss)) })
+    const wifi = confirmOutcome(o, step(0.05, 0), 0.5)
+    expect(wifi).toMatchObject({ capacityKbps: 9600, confirmed: true, uneven: true })
+    // Очередь растёт — канал не держит: оценка вниз.
+    const full = confirmOutcome(o, step(0.05, 120), 0.5)
+    expect(full.confirmed).toBe(false)
+    expect(full.capacityKbps).toBeLessThan(9600)
+    // Потери большие — тоже не случайность.
+    expect(confirmOutcome(o, step(0.2, 0), 0.5).confirmed).toBe(false)
+  })
+
+  it('works with a host that cuts steps to 1 s (0.6)', async () => {
+    const { out, asked } = await measure({ burstKbps: 30000, sustainedKbps: 7000, burstMs: 600, hostMaxMs: 1000 })
+    expect(asked.filter((a) => a.id >= 32).every((a) => a.ms === 1000)).toBe(true)
+    expect(out.capacityKbps * 0.8).toBeLessThanOrEqual(7000)
+  })
+
+  it('gives video less of an uneven channel (Wi-Fi jitter, constant losses)', async () => {
+    const even = await measure({ burstKbps: 200000, sustainedKbps: 200000 })
+    const jittery = await measure({ burstKbps: 200000, sustainedKbps: 200000, jitter: 60 })
+    expect(jittery.out.uneven).toBe(true)
+    const lossy = await measure({ burstKbps: 200000, sustainedKbps: 200000, randomLoss: 0.02 })
+    expect(lossy.out.uneven).toBe(true)
+    for (const m of ['stable', 'balanced', 'latency', 'quality'] as const) {
+      expect(bitrateForCapacity(30000, 20, m, true)).toBeLessThan(bitrateForCapacity(30000, 20, m))
+    }
+    expect(even.out.uneven).toBe(false)
+  })
+})
+
+describe('host probe budget', () => {
+  it('cuts steps to 2 s and 8 s per measurement', async () => {
+    const sent: number[] = []
+    const host = new ProbeHost(() => sent.push(1))
+    const token = host.open('127.0.0.1')
+    host.onPacket(Buffer.concat([Buffer.from('SPRBR'), Buffer.from(token, 'latin1')]), { address: '127.0.0.1', port: 5000, family: 'IPv4', size: 21 })
+    const t0 = performance.now()
+    await host.step(token, 0, 1000, 5000)
+    const took = performance.now() - t0
+    expect(took).toBeLessThan(2600)
+    expect(took).toBeGreaterThan(1800)
+    for (let i = 1; i < 4; i++) await host.step(token, i, 1000, 2000)
+    expect(host.canStep(token)).toBe(false)
+    host.resetSteps(token)
+    expect(host.canStep(token)).toBe(true)
+  }, 15000)
 })
 
 describe('congestion watch', () => {

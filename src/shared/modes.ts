@@ -32,6 +32,11 @@ export const HOST_TUNING: Record<StreamPriority, HostTuning> = {
 export interface ClientTuning {
   /** Доля замеренного канала под видео: чем больше запас, тем короче очередь и ниже задержка. */
   share: number
+  /**
+   * Доля на неровном канале (Wi-Fi, ретранслятор, постоянные потери, замер пришлось повторить): провалы такого
+   * канала длятся секунды и минуты, а замер видит 3–7 с — нужен запас больше.
+   */
+  unevenShare: number
   /** Выравнивание кадров в Moonlight: плавнее при неровной сети, но плюс кадр задержки. */
   framePacing: boolean
   /** AV1, если обе видеокарты умеют его аппаратно. */
@@ -45,10 +50,10 @@ export interface ClientTuning {
 }
 
 export const CLIENT_TUNING: Record<StreamPriority, ClientTuning> = {
-  stable: { share: 0.65, framePacing: true, av1: false, lowerAfterMs: 8000, lowerFactor: 0.65, raiseAfterMs: 10 * 60_000 },
-  balanced: { share: 0.8, framePacing: false, av1: false, lowerAfterMs: 15_000, lowerFactor: 0.7, raiseAfterMs: 5 * 60_000 },
-  latency: { share: 0.7, framePacing: false, av1: false, lowerAfterMs: 10_000, lowerFactor: 0.7, raiseAfterMs: 5 * 60_000 },
-  quality: { share: 0.9, framePacing: true, av1: true, lowerAfterMs: 20_000, lowerFactor: 0.8, raiseAfterMs: 3 * 60_000 }
+  stable: { share: 0.65, unevenShare: 0.5, framePacing: true, av1: false, lowerAfterMs: 8000, lowerFactor: 0.65, raiseAfterMs: 10 * 60_000 },
+  balanced: { share: 0.8, unevenShare: 0.68, framePacing: false, av1: false, lowerAfterMs: 15_000, lowerFactor: 0.7, raiseAfterMs: 5 * 60_000 },
+  latency: { share: 0.7, unevenShare: 0.6, framePacing: false, av1: false, lowerAfterMs: 10_000, lowerFactor: 0.7, raiseAfterMs: 5 * 60_000 },
+  quality: { share: 0.9, unevenShare: 0.76, framePacing: true, av1: true, lowerAfterMs: 20_000, lowerFactor: 0.8, raiseAfterMs: 3 * 60_000 }
 }
 
 export const FEC_PERCENT: Record<Exclude<LossProtection, 'auto'>, number> = { low: 10, normal: 20, high: 30 }

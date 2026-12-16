@@ -56,6 +56,10 @@ describe('protocol', () => {
   it('parses discovery replies', () => {
     expect(parseDiscoveryReply(JSON.stringify({ magic: 'STREAMLY_HOST_V1', hostName: 'Дима', slotsUsed: 1, maxSlots: 4, port: 47900 }))?.hostName).toBe('Дима')
     expect(parseDiscoveryReply('{"magic":"nope"}')).toBeNull()
+    const r = (runId: unknown) => parseDiscoveryReply(JSON.stringify({ magic: 'STREAMLY_HOST_V1', hostName: 'Дима', port: 47900, runId }))?.runId
+    expect(r('Ab3_-xyz12')).toBe('Ab3_-xyz12')
+    expect(r('../x')).toBeUndefined()
+    expect(r(42)).toBeUndefined()
   })
 
   it('sanitizes nicknames', () => {

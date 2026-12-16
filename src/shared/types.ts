@@ -625,7 +625,7 @@ export interface ClientState {
   /** Скорость канала от хоста по замеру, Мбит/с. */
   speedMbps?: number
   /** Как мерили канал: по UDP (как идёт видео) или по TCP (старый хост). saturated — канал упёрся в замере. */
-  probe?: { kind: 'udp' | 'tcp'; saturated: boolean; baseLossPct?: number }
+  probe?: { kind: 'udp' | 'tcp'; saturated: boolean; baseLossPct?: number; uneven?: boolean; confirmed?: boolean }
   /** С какими параметрами запущена трансляция (codec — если Streamly выбрал кодек сам). */
   active?: { width: number; height: number; fps: number; bitrateKbps: number; auto: boolean; codec?: Codec }
   /** Очередь в сети до хоста сейчас, мс (по UDP-пингам): растёт, когда канал забивается. */
@@ -634,6 +634,8 @@ export interface ClientState {
   congested?: boolean
   /** Автоподбор снизил качество из-за плохой связи. */
   autoLowered?: boolean
+  /** Снижение качества не уменьшило потери: они не от битрейта (обычно Wi-Fi), автоподбор больше не снижает. */
+  lossNotBitrate?: boolean
   /** Подключение к сети по Wi-Fi (кабель надёжнее). */
   wifi?: boolean
   /** Похоже на подключение через ретранслятор Radmin. */
@@ -696,6 +698,8 @@ export interface DiscoveredHost {
   source: HostSource
   online: boolean
   lastSeen: number
+  /** Номер запуска хоста из ответа поиска (0.7+): один хост в нескольких сетях. */
+  runId?: string
 }
 
 export interface AppInfo {

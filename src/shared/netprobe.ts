@@ -32,6 +32,19 @@ export const PROBE_STEP_MS = 400
 export const PROBE_MAX_KBPS = 100_000
 /** Хост выполняет не больше стольких ступеней за замер и не быстрее этого (защита от злоупотребления). */
 export const PROBE_MAX_STEPS = 10
+/**
+ * Проверочная ступень: найденную скорость держим 2 с. Короткие ступени по 0,4 с проходят на всплеске
+ * (Wi-Fi, ретранслятор отдают пачку быстрее, чем держат), и замер выходил в 2–5 раз выше того, что канал
+ * выдерживает в игре. Хост до 0.7 ограничивает ступень 1 с — длительность считаем по отправленным пакетам.
+ */
+export const PROBE_CONFIRM_MS = 2000
+/** Самая длинная ступень, которую выполнит хост, и сколько всего мс ступеней за один замер. */
+export const PROBE_HOST_MAX_STEP_MS = 2000
+export const PROBE_BUDGET_MS = 8000
+/** Потери на проверочной ступени без роста очереди, которые ещё считаются случайными (не нехваткой канала). */
+export const CONFIRM_RANDOM_LOSS = 0.1
+/** Разброс задержки на первой ступени, при котором канал считается неровным (Wi-Fi, ретранслятор), мс. */
+export const UNEVEN_SPREAD_MS = 25
 
 /**
  * До какой скорости мерить: чтобы понять, хватит ли канала на потолок хоста вместе с избыточными пакетами (FEC)
@@ -70,6 +83,8 @@ export interface StepResult {
   queueMs: number
   /** Сколько реально дошло, кбит/с. */
   deliveredKbps: number
+  /** Разброс задержки «в одну сторону» (90-й минус 10-й процентиль), мс. */
+  spreadMs?: number
 }
 
 const median = (a: number[]): number => {
@@ -91,6 +106,8 @@ export function analyzeStep(rateKbps: number, sent: number, samples: ProbeSample
   const sorted = [...samples].sort((a, b) => a.sentAt - b.sentAt)
   const tail = sorted.slice(Math.floor(sorted.length * 0.6))
   const queueMs = tail.length ? Math.max(0, median(tail.map((s) => s.arrivedAt - s.sentAt)) - base) : 0
+  const delays = sorted.map((s) => s.arrivedAt - s.sentAt).sort((a, b) => a - b)
+  const spreadMs = delays.length >= 10 ? Math.round(delays[Math.floor(delays.length * 0.9)] - delays[Math.floor(delays.length * 0.1)]) : 0
   let deliveredKbps = 0
   if (sorted.length > 1) {
     const first = Math.min(...sorted.map((s) => s.arrivedAt))
@@ -99,7 +116,13 @@ export function analyzeStep(rateKbps: number, sent: number, samples: ProbeSample
     const span = Math.max(last - first, durationMs * 0.8, 1)
     deliveredKbps = Math.round((received * size * 8) / span)
   }
-  return { rateKbps, sent, received, loss, queueMs: Math.round(queueMs), deliveredKbps }
+  return { rateKbps, sent, received, loss, queueMs: Math.round(queueMs), deliveredKbps, spreadMs }
+}
+
+/** Сколько на самом деле длилась ступень: старый хост укорачивает длинную ступень до 1 с. */
+export function stepDurationMs(kbps: number, sent: number, askedMs: number, size = PROBE_PACKET): number {
+  if (kbps <= 0 || sent <= 0) return askedMs
+  return Math.max(100, Math.min(askedMs, Math.round((sent * size * 8) / kbps)))
 }
 
 /** Типичная (медианная) задержка «в одну сторону» среди пакетов — основа для очереди. */
@@ -129,6 +152,35 @@ export interface ProbeOutcome {
   /** Первая ступень не прошла, и замер повторили (firstKbps — оценка первой попытки). */
   retried?: boolean
   firstKbps?: number
+  /** Проверочные ступени (2 с): скорость, потери, очередь; confirmed — последняя прошла. */
+  confirms?: StepResult[]
+  confirmed?: boolean
+  /** Канал неровный: доля под видео меньше (см. CLIENT_TUNING.unevenShare). */
+  uneven?: boolean
+}
+
+/**
+ * Неровный канал: постоянные потери, большой разброс задержки на медленной ступени (Wi-Fi, ретранслятор)
+ * или первая попытка замера провалилась.
+ */
+export function isUneven(o: ProbeOutcome): boolean {
+  return !!o.retried || o.baseLossPct >= 1 || (o.steps[0]?.spreadMs ?? 0) > UNEVEN_SPREAD_MS
+}
+
+/**
+ * Итог после проверочной ступени на скорости rateKbps (той, что пойдёт видео с избыточными пакетами).
+ * Прошла — замер подтверждён. Нет — канал держит не больше 85% того, что дошло за 2 с, и оценка канала
+ * пересчитывается так, чтобы видео (share канала) уложилось в это: новую проверку делает measureChannel.
+ */
+export function confirmOutcome(o: ProbeOutcome, c: StepResult, share: number): ProbeOutcome {
+  const confirms = [...(o.confirms ?? []), c]
+  if (stepOk(c, o.baseLossPct / 100)) return { ...o, confirms, confirmed: true }
+  // Потери без очереди — случайные (Wi-Fi теряет пачку раз в несколько секунд), а не нехватка канала: от них
+  // спасают избыточные пакеты, а снижение битрейта не помогает. Канал при этом неровный — доля меньше.
+  if (c.queueMs <= QUEUE_LIMIT_MS && c.loss <= CONFIRM_RANDOM_LOSS) return { ...o, confirms, confirmed: true, uneven: true }
+  const sustained = Math.min(c.rateKbps, c.deliveredKbps) * 0.85
+  const capacityKbps = Math.max(0, Math.min(o.capacityKbps, Math.round(sustained / share)))
+  return { ...o, capacityKbps, saturated: true, confirms, confirmed: false }
 }
 
 /**
@@ -154,9 +206,12 @@ export function probeOutcome(steps: StepResult[]): ProbeOutcome | null {
 export const PRIORITY_SHARE: Record<StreamPriority, number> = Object.fromEntries(STREAM_MODES.map((m) => [m, CLIENT_TUNING[m].share])) as Record<StreamPriority, number>
 export const MIN_BITRATE = 2500
 
+/** Доля канала под видео: по режиму, на неровном канале — с большим запасом. */
+export const videoShare = (priority: StreamPriority, uneven = false): number => (uneven ? CLIENT_TUNING[priority].unevenShare : PRIORITY_SHARE[priority])
+
 /** Битрейт видео по каналу: доля канала минус избыточные пакеты (FEC) и звук, кратно 500 кбит/с. */
-export function bitrateForCapacity(capacityKbps: number, fecPercent: number, priority: StreamPriority): number {
-  const video = (capacityKbps * PRIORITY_SHARE[priority]) / (1 + fecPercent / 100) - 256
+export function bitrateForCapacity(capacityKbps: number, fecPercent: number, priority: StreamPriority, uneven = false): number {
+  const video = (capacityKbps * videoShare(priority, uneven)) / (1 + fecPercent / 100) - 256
   return Math.max(MIN_BITRATE, Math.floor(video / 500) * 500)
 }
 
@@ -244,8 +299,9 @@ export class CongestionWatch {
     const high = ok.filter((s) => (s.rtt as number) > base + CongestionWatch.SPIKE_MS)
     const lost = recent.length - ok.length
     const count = high.length + lost
-    if (count < CongestionWatch.SPIKE_COUNT) return undefined
-    const maxMs = Math.round(Math.max(...high.map((s) => s.rtt as number), base + CongestionWatch.SPIKE_MS))
+    // Одни потери (1% пингов) — не скачки: показывать «до N мс» было бы нечем.
+    if (count < CongestionWatch.SPIKE_COUNT || !high.length) return undefined
+    const maxMs = Math.round(Math.max(...high.map((s) => s.rtt as number)))
     return { count, maxMs }
   }
 

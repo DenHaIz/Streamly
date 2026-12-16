@@ -261,6 +261,8 @@ export class HostController extends EventEmitter {
   private phase: HostState['phase'] = 'idle'
   private error?: ErrorCode
   private errorDetail?: string
+  /** Номер запуска для ответов поиска (см. DiscoveryReply.runId). */
+  private readonly runId = randomBytes(9).toString('base64url')
   /** Сервер сигнализации на каждом адресе хоста (Radmin, ZeroTier). */
   private readonly servers = new Map<string, WebSocketServer>()
   private discovery: DiscoveryResponder | null = null
@@ -851,7 +853,7 @@ export class HostController extends EventEmitter {
       s.once('error', reject)
     }).then((wss) => {
       wss.on('error', (e) => this.log(`signaling server error (${host})`, e))
-      wss.on('connection', (ws, req) => this.onConnection(ws, req.socket.remoteAddress ?? ''))
+      wss.on('connection', (ws, req) => this.onConnection(ws, req.socket.remoteAddress ?? '', req.socket.localAddress))
       return wss
     })
   }
@@ -913,7 +915,7 @@ export class HostController extends EventEmitter {
 
     const probe = new ProbeHost((buf, port, addr) => discovery.send(buf, port, addr))
     const discovery = new DiscoveryResponder(
-      () => ({ hostName: this.d.settings.get().nickname, slotsUsed: this.admittedCount, maxSlots: this.d.settings.get().host.maxPlayers }),
+      () => ({ hostName: this.d.settings.get().nickname, slotsUsed: this.admittedCount, maxSlots: this.d.settings.get().host.maxPlayers, runId: this.runId }),
       this.d.discoveryPort,
       () => this.allowedExtra(),
       (msg, rinfo) => probe.onPacket(msg, rinfo),
@@ -1201,9 +1203,9 @@ export class HostController extends EventEmitter {
     if (p.ws.readyState === p.ws.OPEN) p.ws.send(JSON.stringify(msg))
   }
 
-  private onConnection(ws: WebSocket, remote: string): void {
+  private onConnection(ws: WebSocket, remote: string, local?: string): void {
     const address = remote.replace(/^::ffff:/, '')
-    if (!isAllowedPeer(address, this.allowedExtra(), this.links())) {
+    if (!isAllowedPeer(address, this.allowedExtra(), this.links(), local)) {
       ws.close(1008, 'forbidden')
       return
     }

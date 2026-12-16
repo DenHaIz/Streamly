@@ -339,6 +339,7 @@ function NetworkWarning() {
   const reconnecting = useApp((s) => !!s.client.reconnecting || !!s.client.signalLost)
   const signalLost = useApp((s) => !!s.client.signalLost)
   const autoLowered = useApp((s) => s.client.autoLowered)
+  const lossNotBitrate = useApp((s) => !!s.client.lossNotBitrate)
   const congested = useApp((s) => !!s.client.congested)
   const auto = useApp((s) => s.settings!.stream.autoQuality)
   const { address, quality } = useHostQuality()
@@ -347,7 +348,7 @@ function NetworkWarning() {
   let text: string | null = null
   if (signalLost) text = t('stream.signalLost')
   else if (reconnecting) text = t('stream.reconnecting')
-  else if (poor) text = auto ? t('stream.poorNetworkAuto') : t('stream.poorNetwork')
+  else if (poor) text = auto ? t(lossNotBitrate ? 'stream.poorNotBitrate' : 'stream.poorNetworkAuto') : t('stream.poorNetwork')
   else if (congested) text = auto ? t('stream.congestedAuto') : t('stream.congested')
   else if (unstable) text = t('stream.unstable', { jitter: jitter ?? 0, rtt: rtt ?? 0 })
   else if (autoLowered) text = t('stream.autoLowered')
@@ -392,6 +393,7 @@ export function StreamStats({ withMoonlight }: { withMoonlight?: boolean }) {
       via: s.client.via,
       viaDirect: s.client.viaDirect,
       pingSpikes: s.client.pingSpikes,
+      lossNotBitrate: s.client.lossNotBitrate,
       hostAddress: s.client.host?.address
     }))
   )
@@ -467,8 +469,9 @@ export function StreamStats({ withMoonlight }: { withMoonlight?: boolean }) {
           </div>
         ))}
       </div>
-      {(c.relaySuspect || c.wifi || enc?.vendor === 'software' || c.pingSpikes) && (
+      {(c.relaySuspect || c.wifi || enc?.vendor === 'software' || c.pingSpikes || c.lossNotBitrate) && (
         <div className="stats-tips">
+          {c.lossNotBitrate && <div className="sc-hint warn">{t('stats.lossNotBitrate')}</div>}
           {c.pingSpikes && (
             <div className="sc-hint warn">
               {t(c.pingSpikes.cause === 'line' ? 'stats.spikesLine' : c.pingSpikes.cause === 'route' ? 'stats.spikesRoute' : 'stats.spikes', { ms: c.pingSpikes.maxMs, count: c.pingSpikes.count })}

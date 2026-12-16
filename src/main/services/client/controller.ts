@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events'
 import WebSocket from 'ws'
 import { NO_INPUT, type InputPerms } from '@shared/perms'
 import { parseHostMessage, PROTOCOL_VERSION, SIGNALING_PORT, type ClientMessage, type HostMessage } from '@shared/protocol'
-import { DEFAULT_NET_ORDER, type ClientState, type DiscoveredHost, type ErrorCode, type HostSource, type NetSettings, type PingStats, type QualityProfile, type StreamPolicy, type StreamPriority, type StreamSettings, type VpnKind } from '@shared/types'
+import { DEFAULT_NET_ORDER, type ClientState, type DiscoveredHost, type ErrorCode, type NetMemoryEntry, type HostSource, type NetSettings, type PingStats, type QualityProfile, type StreamPolicy, type StreamPriority, type StreamSettings, type VpnKind } from '@shared/types'
 import { CLIENT_TUNING, clientMode, type ClientTuning } from '@shared/modes'
 import type { SecretsService, SettingsService } from '../../settings'
 import { streamParams, type MoonlightProcess } from '../moonlight/runner'
@@ -11,6 +11,7 @@ import type { ProbeResult } from '../net/discovery'
 import { measureChannel, ProbeClient, type AskStep } from '../net/probe'
 import {
   bitrateForCapacity,
+  videoShare,
   chooseCodec,
   CongestionWatch,
   naturalBitrate,
@@ -20,7 +21,8 @@ import {
   VPN_PACKET,
   ZEROTIER_PACKET,
   type DecoderCaps,
-  type ProbeOutcome
+  type ProbeOutcome,
+  type StepResult
 } from '@shared/netprobe'
 
 export interface MoonlightLike {
@@ -90,6 +92,10 @@ export interface ClientDeps {
   netCleanMs?: number
   /** Не чаще: снижение качества из-за забитого канала. */
   congestionLowerGapMs?: number
+  /** Через сколько проверять, помогло ли снижение качества (тесты — меньше). */
+  lowerCheckMs?: number
+  /** Пауза перед повтором замера (тесты — 0). */
+  probeRetryPauseMs?: number
   log?: (msg: string, err?: unknown) => void
 }
 
@@ -116,6 +122,9 @@ const CAP_SLACK = 1.4
 
 /** Окно, в котором суммируется плохая связь у Moonlight (см. poorMsWithin). */
 export const POOR_WINDOW_MS = 60_000
+/** Когда проверять, помогло ли снижение (минута на новом битрейте плюс перезапуск), и что считать «помогло». */
+export const LOWER_CHECK_MS = 90_000
+export const LOWER_HELPED = 0.6
 
 /**
  * Сколько миллисекунд из последних windowMs Moonlight сообщал о плохой связи. На Wi-Fi потери идут короткими
@@ -257,9 +266,11 @@ export class ClientController extends EventEmitter {
       return k ? order.indexOf(k) : order.length
     }
     // Хост в нескольких сетях отвечает с каждого адреса: показываем один раз — через предпочтительную сеть.
+    // Новый хост сообщает номер запуска — сравниваем по нему; у старого — по нику и числу мест, только в разных сетях.
+    const same = (o: DiscoveredHost, h: DiscoveredHost): boolean =>
+      o.runId && h.runId ? o.runId === h.runId : o.name === h.name && o.maxSlots === h.maxSlots && kind(o) !== kind(h)
     const twin = (h: DiscoveredHost): boolean =>
-      h.online &&
-      all.some((o) => o !== h && o.online && o.name === h.name && o.maxSlots === h.maxSlots && kind(o) !== kind(h) && (rank(o) < rank(h) || (rank(o) === rank(h) && o.address < h.address)))
+      h.online && all.some((o) => o !== h && o.online && same(o, h) && (rank(o) < rank(h) || (rank(o) === rank(h) && o.address < h.address)))
     return all.filter((h) => !twin(h)).sort((a, b) => Number(b.online) - Number(a.online) || b.lastSeen - a.lastSeen)
   }
 
@@ -287,7 +298,7 @@ export class ClientController extends EventEmitter {
         seen.add(r.address)
         const isRecent = recent.some((h) => h.address === r.address)
         const source: HostSource = isRecent ? 'recent' : neighbors.includes(r.address) ? 'scan' : 'broadcast'
-        this.upsertHost({ address: r.address, name: r.hostName, slotsUsed: r.slotsUsed, maxSlots: r.maxSlots, source, online: true })
+        this.upsertHost({ address: r.address, name: r.hostName, slotsUsed: r.slotsUsed, maxSlots: r.maxSlots, source, online: true, runId: r.runId })
       })
       for (const h of this.hosts.values()) {
         if (!seen.has(h.address) && h.online) this.hosts.set(h.address, { ...h, online: false })
@@ -363,6 +374,7 @@ export class ClientController extends EventEmitter {
       signalLost: false,
       capLowered: undefined,
       autoLowered: false,
+      lossNotBitrate: undefined,
       relaySuspect: false,
       via: undefined,
       mode: undefined,
@@ -955,7 +967,7 @@ export class ClientController extends EventEmitter {
     const attempt = this.attempt
     this.autoLowerTimer = setTimeout(() => {
       this.autoLowerTimer = null
-      if (attempt !== this.attempt || !this.state.poorNetwork || this.state.phase !== 'streaming') return
+      if (attempt !== this.attempt || !this.state.poorNetwork || this.state.phase !== 'streaming' || this.lowerUseless) return
       if (Date.now() - this.lastAutoLower < 60_000) return this.scheduleAutoLower()
       this.lowerQuality('poor connection', this.tuning().lowerFactor, true)
     }, this.d.autoLowerAfterMs ?? this.tuning().lowerAfterMs)
@@ -967,10 +979,16 @@ export class ClientController extends EventEmitter {
    * занижала бы качество следующих подключений.
    */
   private lowerQuality(reason: string, factor: number, remember: boolean): boolean {
+    if (remember && this.lowerUseless) return false
     const base = this.d.settings.get().stream
     const cur = this.auto ?? { resolution: base.resolution, fps: base.fps, bitrateKbps: this.state.active?.bitrateKbps ?? base.bitrateKbps }
     const next = lowerProfile(cur, base, factor)
     if (!next) return false
+    const now = Date.now()
+    // Снижение из-за потерь: через полторы минуты проверим, стало ли их меньше (см. checkLowerHelped).
+    this.lowerCheck = remember
+      ? { at: now, poorMs: poorMsWithin(this.poorSpans, now), prev: cur, prevMemory: this.launchAddress ? this.d.settings.get().netMemory[this.launchAddress] : undefined }
+      : null
     // Замера не было (не удался): вернуться потом можно хотя бы к тому, с чем начали.
     if (!this.measuredAuto) this.measuredAuto = cur
     this.auto = next
@@ -1037,14 +1055,19 @@ export class ClientController extends EventEmitter {
     const udp = address && this.features.includes('udpProbe') ? await this.measureUdp(attempt, address, cap, fec).catch((e) => (this.log('udp probe failed', e), null)) : null
     if (attempt !== this.attempt) return
     if (udp) {
-      const fromChannel = bitrateForCapacity(udp.capacityKbps, fec, this.mode())
+      const fromChannel = bitrateForCapacity(udp.capacityKbps, fec, this.mode(), udp.uneven)
       probeKbps = cap > 0 ? Math.min(fromChannel, cap) : fromChannel
       speedMbps = udp.capacityKbps / 1000
       this.send({ t: 'probeResult', capacityKbps: udp.capacityKbps, saturated: udp.saturated })
-      this.set({ probe: { kind: 'udp', saturated: udp.saturated, baseLossPct: udp.baseLossPct } })
-      const steps = udp.steps.map((x) => `${Math.round(x.rateKbps / 100) / 10}:${Math.round(x.loss * 100)}%/${x.queueMs}ms`).join(' ')
+      this.set({ probe: { kind: 'udp', saturated: udp.saturated, baseLossPct: udp.baseLossPct, uneven: udp.uneven, confirmed: udp.confirmed } })
+      const step = (x: StepResult): string => `${Math.round(x.rateKbps / 100) / 10}:${Math.round(x.loss * 100)}%/${x.queueMs}ms`
+      const steps = udp.steps.map(step).join(' ')
+      const spread = udp.steps[0]?.spreadMs ? `, spread ${udp.steps[0].spreadMs} ms` : ''
       const retry = udp.retried ? `; retried, first try ${Math.round((udp.firstKbps ?? 0) / 100) / 10} Mbit/s` : ''
-      this.log(`udp probe: ${speedMbps.toFixed(1)} Mbit/s${udp.saturated ? '' : ' or more'} (base loss ${udp.baseLossPct}%; ${steps}${retry}) -> ${probeKbps} kbps`)
+      const confirm = udp.confirms?.length ? `; hold 2 s ${udp.confirms.map(step).join(' ')} ${udp.confirmed ? 'ok' : 'failed'}` : ''
+      this.log(
+        `udp probe: ${speedMbps.toFixed(1)} Mbit/s${udp.saturated ? '' : ' or more'} (base loss ${udp.baseLossPct}%${spread}; ${steps}${retry}${confirm})${udp.uneven ? ' uneven channel,' : ''} -> ${probeKbps} kbps`
+      )
     } else {
       const mbps = await this.measureTcp(attempt)
       if (attempt !== this.attempt) return
@@ -1128,7 +1151,10 @@ export class ClientController extends EventEmitter {
         })
         this.send({ t: 'probeStep', id, kbps, ms })
       })
-    return measureChannel(pc, ask, probeTarget(cap, fec), () => attempt !== this.attempt || this.probeClient !== pc)
+    return measureChannel(pc, ask, probeTarget(cap, fec), () => attempt !== this.attempt || this.probeClient !== pc, {
+      share: (uneven) => videoShare(this.mode(), uneven),
+      retryPauseMs: this.d.probeRetryPauseMs
+    })
   }
 
   /**
@@ -1170,13 +1196,44 @@ export class ClientController extends EventEmitter {
     }, 1000)
   }
 
-  private spikeCheckAt = 0
+  private spikeCheckAt = -Infinity
+
+  /** Последнее снижение из-за потерь: когда, сколько плохой связи было за минуту до него, с чего снижали. */
+  private lowerCheck: { at: number; poorMs: number; prev: QualityProfile; prevMemory?: NetMemoryEntry } | null = null
+  /** Снижение не уменьшило потери: дело не в битрейте (Wi-Fi теряет пачки), дальше по потерям не снижаем. */
+  private lowerUseless = false
+
+  /**
+   * Через LOWER_CHECK_MS после снижения из-за потерь: если плохой связи за последнюю минуту не меньше чем
+   * LOWER_HELPED от той, что была до снижения, — потери не от битрейта. На Wi-Fi ноутбука (2026-12-16) кадры
+   * терялись одинаково на 2,5 и на 5,5 Мбит/с: снижение только портило картинку. Возвращаем прежнее качество
+   * (один перезапуск), не запоминаем канал «узким» и больше в этом подключении по потерям не снижаем.
+   */
+  private checkLowerHelped(): void {
+    const c = this.lowerCheck
+    if (!c) return
+    const now = Date.now()
+    if (now - c.at < (this.d.lowerCheckMs ?? LOWER_CHECK_MS)) return
+    this.lowerCheck = null
+    const after = poorMsWithin(this.poorSpans, now)
+    if (after < c.poorMs * LOWER_HELPED) return
+    this.lowerUseless = true
+    if (this.launchAddress) this.d.settings.rememberNet(this.launchAddress, c.prevMemory ?? null)
+    this.log(`auto quality: lowering did not help (poor ${Math.round(c.poorMs / 1000)} s a minute before, ${Math.round(after / 1000)} s after): losses are not from the bitrate, back to ${c.prev.bitrateKbps} kbps`)
+    this.auto = c.prev
+    this.lastAutoLower = now
+    this.poorSpans = []
+    this.set({ autoLowered: !!this.measuredAuto && c.prev.bitrateKbps < this.measuredAuto.bitrateKbps, lossNotBitrate: true })
+    this.restartStream()
+  }
 
   /**
    * Moonlight теряет кадры короткими эпизодами, но часто: за последнюю минуту плохой связи в сумме не меньше,
    * чем режим ждёт подряд (8–20 с), — снижаем качество на ступень (не чаще раза в минуту).
    */
   private checkPoorShare(): void {
+    this.checkLowerHelped()
+    if (this.lowerUseless) return
     if (!this.poorSpans.length) return
     if (!this.d.settings.get().stream.autoQuality) return
     const now = Date.now()
@@ -1395,6 +1452,8 @@ export class ClientController extends EventEmitter {
     if (this.autoLowerTimer) clearTimeout(this.autoLowerTimer)
     this.autoLowerTimer = null
     this.poorSpans = []
+    this.lowerCheck = null
+    this.lowerUseless = false
     if (this.autoRaiseTimer) clearTimeout(this.autoRaiseTimer)
     this.autoRaiseTimer = null
     if (this.hungTimer) clearInterval(this.hungTimer)

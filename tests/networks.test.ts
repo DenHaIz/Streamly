@@ -70,6 +70,11 @@ describe('networks: NetBird, Tailscale, other adapters (0.7)', () => {
     expect(isAllowedPeer('100.92.200.1', [], links)).toBe(true)
     expect(isAllowedPeer('100.100.4.78', [], links)).toBe(true)
     expect(isAllowedPeer('192.168.1.7', [], links)).toBe(false)
+    // Соединение пришло на адрес сети — участник; на адрес физического адаптера (CGNAT провайдера) — сосед по провайдеру.
+    expect(isAllowedPeer('100.100.4.78', [], links, '100.66.250.26')).toBe(true)
+    expect(isAllowedPeer('::ffff:100.92.200.1', [], links, '::ffff:100.92.14.7')).toBe(true)
+    expect(isAllowedPeer('100.100.4.78', [], links, '100.71.3.20')).toBe(false)
+    expect(isAllowedPeer('26.5.5.5', [], links, '26.1.1.1')).toBe(true)
     expect(hasBroadcast('netbird')).toBe(false)
     expect(hasBroadcast('tailscale')).toBe(false)
     expect(hasBroadcast('zerotier')).toBe(true)
@@ -222,5 +227,9 @@ describe('channel check (0.7)', () => {
     const dead = new CongestionWatch()
     for (let i = 0; i < 100; i++) dead.add(i * 200, i < 10 ? 30 : null)
     expect(dead.spikes(100 * 200)).toBeUndefined()
+    // Несколько потерянных пингов без медленных ответов — не скачки (и «до N мс» показать было бы нечем).
+    const lossy = new CongestionWatch()
+    for (let i = 0; i < 100; i++) lossy.add(i * 200, i % 30 === 5 ? null : 30)
+    expect(lossy.spikes(100 * 200)).toBeUndefined()
   })
 })

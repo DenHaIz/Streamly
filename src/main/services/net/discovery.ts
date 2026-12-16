@@ -16,10 +16,18 @@ import { broadcastOf, hasBroadcast, inLink, isRadminIp, linkFor } from './vpn'
  * Можно ли принимать запросы с этого адреса: сеть Radmin, подсети своих сетей (ZeroTier, NetBird, Tailscale, разрешённые
  * вручную) и локальная машина.
  * Обычная локальная сеть (Wi-Fi, провайдер) — нет.
+ * localIp — на какой свой адрес пришло соединение: подсеть NetBird и Tailscale (100.64.0.0/10) совпадает с адресами
+ * провайдеров за общим NAT (CGNAT), и сосед по провайдеру, пришедший на адрес физического адаптера, — не участник сети.
  */
-export function isAllowedPeer(ip: string, extra: string[] = [], links: VpnLink[] = []): boolean {
+export function isAllowedPeer(ip: string, extra: string[] = [], links: VpnLink[] = [], localIp?: string): boolean {
   const v4 = ip.replace(/^::ffff:/, '')
-  return isRadminIp(v4) || v4 === '127.0.0.1' || extra.includes(v4) || links.some((l) => l.kind !== 'radmin' && inLink(v4, l))
+  const local = localIp?.replace(/^::ffff:/, '')
+  return (
+    isRadminIp(v4) ||
+    v4 === '127.0.0.1' ||
+    extra.includes(v4) ||
+    links.some((l) => l.kind !== 'radmin' && inLink(v4, l) && (!local || local === l.ip || local === '127.0.0.1'))
+  )
 }
 
 /** Хост: отвечает на UDP-запросы поиска. */

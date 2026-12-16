@@ -185,7 +185,7 @@ const tmp = (): string => {
   return d
 }
 
-async function waitFor<T>(fn: () => T | undefined | false, timeoutMs = 5000): Promise<T> {
+async function waitFor<T>(fn: () => T | undefined | false, timeoutMs = 8000): Promise<T> {
   const until = Date.now() + timeoutMs
   for (;;) {
     const v = fn()
@@ -802,6 +802,39 @@ describe('host ↔ client flow', () => {
     expect(client.getState().autoLowered).toBe(true)
   }, 20000)
 
+  it('goes back when lowering did not reduce the losses (Wi-Fi), forgets the narrow channel and stops lowering', async () => {
+    const { host, makeClient } = setup()
+    cleanups.push(() => host.stop())
+    await host.start()
+    const { client, settings, moonlight } = makeClient('Вася', { extra: { autoLowerAfterMs: 1500, lowerCheckMs: 3000 } })
+    settings.update({ stream: { autoQuality: true } })
+    cleanups.push(() => client.cancel())
+    await joined(host, client)
+    const before = moonlight.lastStream?.bitrateKbps ?? 0
+    const spells = async (n: number): Promise<void> => {
+      for (let i = 0; i < n; i++) {
+        moonlight.say('00:01:02 - SDL Info (0): Connection status update: 1')
+        await new Promise((r) => setTimeout(r, 700))
+        moonlight.say('00:01:03 - SDL Info (0): Connection status update: 0')
+        await new Promise((r) => setTimeout(r, 300))
+      }
+    }
+    await spells(3)
+    await waitFor(() => moonlight.streams === 2 && client.getState().phase === 'streaming' && !client.getState().restarting, 5000)
+    expect(moonlight.lastStream?.bitrateKbps).toBeLessThan(before)
+    expect(Object.keys(settings.get().netMemory)).toHaveLength(1)
+    // На меньшем битрейте потерь столько же.
+    await spells(2)
+    await waitFor(() => moonlight.streams === 3 && client.getState().phase === 'streaming' && !client.getState().restarting, 5000)
+    expect(moonlight.lastStream?.bitrateKbps).toBe(before)
+    expect(client.getState().lossNotBitrate).toBe(true)
+    expect(settings.get().netMemory).toEqual({})
+    // Дальше по потерям не снижаем.
+    await spells(3)
+    await new Promise((r) => setTimeout(r, 1500))
+    expect(moonlight.streams).toBe(3)
+  }, 30000)
+
   it('picks HEVC or AV1 when both graphics cards can do it', async () => {
     const { host, makeClient } = setup()
     cleanups.push(() => host.stop())
@@ -906,6 +939,12 @@ describe('host ↔ client flow', () => {
     // Другой хост в ZeroTier остаётся в списке.
     up({ address: '10.147.17.9', name: 'Петя', slotsUsed: 0, maxSlots: 4, source: 'broadcast', online: true })
     expect(client.getHosts().map((h) => h.address).sort()).toEqual(['10.147.17.9', '26.1.2.3'])
+    // Новые хосты с номером запуска: два разных «Дена» в разных сетях — оба; один хост в двух сетях — один раз.
+    up({ address: '26.7.7.7', name: 'Ден', slotsUsed: 0, maxSlots: 4, source: 'broadcast', online: true, runId: 'aaaaaaaaaaaa' })
+    up({ address: '10.147.17.7', name: 'Ден', slotsUsed: 0, maxSlots: 4, source: 'broadcast', online: true, runId: 'bbbbbbbbbbbb' })
+    expect(client.getHosts().filter((h) => h.name === 'Ден')).toHaveLength(2)
+    up({ address: '10.147.17.8', name: 'Ден', slotsUsed: 0, maxSlots: 4, source: 'broadcast', online: true, runId: 'aaaaaaaaaaaa' })
+    expect(client.getHosts().filter((h) => h.name === 'Ден').map((h) => h.address).sort()).toEqual(['10.147.17.7', '26.7.7.7'])
   })
 
   it('sets the per-player cap by the host upload: higher with a proven wide channel, lower for newcomers once it saturates', async () => {

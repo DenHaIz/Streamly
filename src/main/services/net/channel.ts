@@ -1,4 +1,4 @@
-import { createSocket } from 'node:dgram'
+import { createSocket, type Socket } from 'node:dgram'
 import { DISCOVERY_MAGIC, DISCOVERY_PORT, parseDiscoveryReply } from '@shared/protocol'
 import type { ChannelVerdict, PingStats } from '@shared/types'
 import { run } from '../../elevate'
@@ -68,54 +68,63 @@ export function channelVerdict(r: {
  * Отправка с адреса своей сети (bindIp), иначе Windows может выбрать другой адаптер.
  */
 export function pingHost(address: string, opts: { bindIp?: string; count: number; intervalMs: number; port?: number }): Promise<Samples> {
+  // В запросе поиска нет номера, и хост его не вернёт. Если отвечать «самому раннему из ждущих», одна потеря
+  // сдвигала все следующие ответы на интервал (250 мс) — скачки, которых не было. Поэтому у каждого запроса
+  // свой сокет (свой порт): ответ приходит ровно на него.
   return new Promise((resolve) => {
-    const s = createSocket('udp4')
-    const sent: number[] = []
     const out: Samples = []
-    let next = 0
+    const open = new Set<Socket>()
     let timer: NodeJS.Timeout | null = null
-    const finish = (): void => {
-      if (timer) clearInterval(timer)
+    let done = false
+    const close = (s: Socket): void => {
+      open.delete(s)
       try {
         s.close()
       } catch {
         /* уже закрыт */
       }
+    }
+    const finish = (): void => {
+      if (done) return
+      done = true
+      if (timer) clearInterval(timer)
+      for (const s of [...open]) close(s)
       while (out.length < opts.count) out.push(null)
       resolve(out)
     }
-    s.on('error', finish)
-    s.on('message', (msg, rinfo) => {
-      if (rinfo.address !== address || !parseDiscoveryReply(msg)) return
-      const now = performance.now()
-      // Запрос без номера: ответ — самому раннему из ждущих (ответы в UDP редко идут не по порядку).
-      while (next < sent.length && now - sent[next] > REPLY_TIMEOUT_MS) {
-        out[next] = null
-        next++
-      }
-      if (next < sent.length) {
-        out[next] = now - sent[next]
-        next++
-      }
-    })
-    s.bind(0, opts.bindIp, () => {
-      const payload = Buffer.from(DISCOVERY_MAGIC)
-      timer = setInterval(() => {
-        if (sent.length >= opts.count) {
-          if (timer) clearInterval(timer)
-          timer = null
-          setTimeout(finish, REPLY_TIMEOUT_MS)
-          return
-        }
-        sent.push(performance.now())
-        out.push(null)
+    const payload = Buffer.from(DISCOVERY_MAGIC)
+    const one = (i: number): void => {
+      const s = createSocket('udp4')
+      open.add(s)
+      let at = 0
+      const expire = setTimeout(() => close(s), REPLY_TIMEOUT_MS)
+      s.on('error', () => (clearTimeout(expire), close(s)))
+      s.on('message', (msg, rinfo) => {
+        if (rinfo.address !== address || !parseDiscoveryReply(msg) || !at) return
+        out[i] = performance.now() - at
+        clearTimeout(expire)
+        close(s)
+      })
+      s.bind(0, opts.bindIp, () => {
+        if (done) return close(s)
+        at = performance.now()
         try {
           s.send(payload, opts.port ?? DISCOVERY_PORT, address)
         } catch {
           /* адрес сети пропал — останется потерей */
         }
-      }, opts.intervalMs)
-    })
+      })
+    }
+    timer = setInterval(() => {
+      if (out.length >= opts.count) {
+        if (timer) clearInterval(timer)
+        timer = null
+        setTimeout(finish, REPLY_TIMEOUT_MS + 50)
+        return
+      }
+      out.push(null)
+      one(out.length - 1)
+    }, opts.intervalMs)
   })
 }
 

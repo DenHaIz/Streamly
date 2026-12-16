@@ -92,6 +92,11 @@ export interface DiscoveryReply {
   slotsUsed: number
   maxSlots: number
   port: number
+  /**
+   * Случайный номер запуска хоста (0.7+): один и тот же хост отвечает с адреса каждой своей сети, и по номеру
+   * клиент показывает его один раз, а двух разных хостов с одинаковым ником — оба. Не постоянный — не следит за ПК.
+   */
+  runId?: string
 }
 
 const CLIENT_TYPES = new Set([
@@ -279,7 +284,8 @@ export function parseDiscoveryReply(raw: Uint8Array | string): DiscoveryReply | 
       hostName: obj.hostName,
       slotsUsed: Number(obj.slotsUsed) || 0,
       maxSlots: Number(obj.maxSlots) || 4,
-      port: obj.port
+      port: obj.port,
+      ...(typeof obj.runId === 'string' && /^[A-Za-z0-9_-]{8,32}$/.test(obj.runId) ? { runId: obj.runId } : {})
     }
   } catch {
     return null

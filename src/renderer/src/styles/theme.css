@@ -162,12 +162,74 @@ textarea {
   transition: opacity 0.6s var(--ease);
 }
 
+/* Ключевые кадры — с заложенной кривой замедления, между ними steps(): фон обновляется 30 раз в секунду (сдвиг за шаг
+   меньше трети пикселя), пульс — 60. На мониторе 144–500 Гц плавная анимация перерисовывала окно на каждом кадре
+   монитора: при 500 Гц — 44% ядра, со ступенями — 11–18%; на 60 Гц — 15% → 13%, вид тот же. Кадры не править вручную:
+   их пишет scripts/stepped-keyframes.mjs. */
 @keyframes aurora {
   0% {
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0%, 0%, 0) scale(1);
+    animation-timing-function: steps(49);
+  }
+  6.25% {
+    transform: translate3d(0.124%, 0.093%, 0) scale(1.0019);
+    animation-timing-function: steps(49);
+  }
+  12.5% {
+    transform: translate3d(0.517%, 0.387%, 0) scale(1.0077);
+    animation-timing-function: steps(49);
+  }
+  18.75% {
+    transform: translate3d(1.171%, 0.878%, 0) scale(1.0176);
+    animation-timing-function: steps(49);
+  }
+  25% {
+    transform: translate3d(2%, 1.5%, 0) scale(1.03);
+    animation-timing-function: steps(49);
+  }
+  31.25% {
+    transform: translate3d(2.829%, 2.122%, 0) scale(1.0424);
+    animation-timing-function: steps(49);
+  }
+  37.5% {
+    transform: translate3d(3.483%, 2.613%, 0) scale(1.0523);
+    animation-timing-function: steps(49);
+  }
+  43.75% {
+    transform: translate3d(3.876%, 2.907%, 0) scale(1.0581);
+    animation-timing-function: steps(49);
   }
   50% {
     transform: translate3d(4%, 3%, 0) scale(1.06);
+    animation-timing-function: steps(49);
+  }
+  56.25% {
+    transform: translate3d(3.782%, 2.969%, 0) scale(1.0588);
+    animation-timing-function: steps(49);
+  }
+  62.5% {
+    transform: translate3d(3.096%, 2.871%, 0) scale(1.0548);
+    animation-timing-function: steps(49);
+  }
+  68.75% {
+    transform: translate3d(1.951%, 2.707%, 0) scale(1.0483);
+    animation-timing-function: steps(49);
+  }
+  75% {
+    transform: translate3d(0.5%, 2.5%, 0) scale(1.04);
+    animation-timing-function: steps(49);
+  }
+  81.25% {
+    transform: translate3d(-0.951%, 2.293%, 0) scale(1.0317);
+    animation-timing-function: steps(49);
+  }
+  87.5% {
+    transform: translate3d(-2.096%, 2.129%, 0) scale(1.0252);
+    animation-timing-function: steps(49);
+  }
+  93.75% {
+    transform: translate3d(-2.782%, 2.031%, 0) scale(1.0212);
+    animation-timing-function: steps(49);
   }
   100% {
     transform: translate3d(-3%, 2%, 0) scale(1.02);
@@ -610,6 +672,32 @@ textarea {
   0% {
     transform: scale(1);
     opacity: 0.55;
+    animation-timing-function: steps(18);
+  }
+  16.667% {
+    transform: scale(1.573);
+    opacity: 0.407;
+    animation-timing-function: steps(18);
+  }
+  33.333% {
+    transform: scale(2.074);
+    opacity: 0.281;
+    animation-timing-function: steps(18);
+  }
+  50% {
+    transform: scale(2.506);
+    opacity: 0.173;
+    animation-timing-function: steps(18);
+  }
+  66.667% {
+    transform: scale(2.856);
+    opacity: 0.086;
+    animation-timing-function: steps(18);
+  }
+  83.333% {
+    transform: scale(3.102);
+    opacity: 0.024;
+    animation-timing-function: steps(18);
   }
   100% {
     transform: scale(3.2);

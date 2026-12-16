@@ -980,6 +980,17 @@ pre.error-detail {
   border-color: var(--border);
 }
 
+/* Поле адреса сжимается (у input своя ширина по умолчанию ~20 символов): иначе на окне 860 px кнопка «Подключиться»
+   вылезала за карточку. Адрес — до 15 символов, хватает и 120 px. */
+.manual .field {
+  min-width: 120px;
+}
+
+.manual .input {
+  width: 100%;
+  min-width: 0;
+}
+
 .host-actions {
   flex-wrap: nowrap;
 }

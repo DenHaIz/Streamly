@@ -76,8 +76,19 @@ function HostList() {
   useEffect(() => {
     void discover(true)
     // Фоновое обновление списка не трогает индикатор поиска, чтобы статус не мигал.
-    const timer = setInterval(() => void discover(!useApp.getState().hosts.some((h) => h.online)), 10_000)
-    return () => clearInterval(timer)
+    // Окно свёрнуто в трей — не ищем: каждый поиск запускает arp и шлёт пакеты; при возвращении — сразу.
+    const tick = (): void => {
+      if (!document.hidden) void discover(!useApp.getState().hosts.some((h) => h.online))
+    }
+    const timer = setInterval(tick, 10_000)
+    const shown = (): void => {
+      if (!document.hidden) tick()
+    }
+    document.addEventListener('visibilitychange', shown)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', shown)
+    }
   }, [])
 
   const submit = (e: FormEvent): void => {

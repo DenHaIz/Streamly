@@ -254,6 +254,11 @@ export class ProbeClient {
     return this.steps.get(id) ?? []
   }
 
+  /** Забыть пакеты ступеней (замер закончен). */
+  clearSteps(): void {
+    this.steps.clear()
+  }
+
   private onPing?: (rtt: number | null) => void
 
   /** Пинги до хоста каждые intervalMs; ответ не пришёл за 1 с — потеря (null). */

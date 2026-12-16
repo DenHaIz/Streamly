@@ -1151,10 +1151,11 @@ export class ClientController extends EventEmitter {
         })
         this.send({ t: 'probeStep', id, kbps, ms })
       })
+    // Пакеты ступеней (десятки тысяч отметок времени) после замера не нужны: сокет живёт всю игру ради пингов.
     return measureChannel(pc, ask, probeTarget(cap, fec), () => attempt !== this.attempt || this.probeClient !== pc, {
       share: (uneven) => videoShare(this.mode(), uneven),
       retryPauseMs: this.d.probeRetryPauseMs
-    })
+    }).finally(() => pc.clearSteps())
   }
 
   /**

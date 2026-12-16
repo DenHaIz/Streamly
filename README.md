@@ -2,16 +2,16 @@
 
 <p align="center"><img src="resources/icon.png" width="96" alt="Streamly"></p>
 
-**RU.** Streamly — простой аналог Parsec для компании друзей. Один нажимает «Я хост», остальные нажимают «Подключиться» и через Radmin VPN попадают на его рабочий стол. Одновременно можно подключить до 4 человек. Хост на лету выдаёт и отключает каждому клавиатуру, мышь и геймпад. Внутри работают Apollo (форк Sunshine) и Moonlight. Установка, сопряжение и подключение происходят автоматически. Интерфейс на русском и английском, есть светлая и тёмная темы.
+**RU.** Streamly — простой аналог Parsec для компании друзей. Один нажимает «Я хост», остальные нажимают «Подключиться» и через общую виртуальную сеть (NetBird, Radmin VPN, Tailscale или ZeroTier) попадают на его рабочий стол. Одновременно можно подключить до 4 человек. Хост на лету выдаёт и отключает каждому клавиатуру, мышь и геймпад. Внутри работают Apollo (форк Sunshine) и Moonlight. Установка, сопряжение и подключение происходят автоматически. Интерфейс на русском и английском, есть светлая и тёмная темы.
 
-**EN.** Streamly is a simple Parsec-like app for a group of friends. One person presses "I'm the host", the others press "Connect" and join the host's desktop over Radmin VPN. Up to 4 players can connect at once. The host can grant or revoke keyboard, mouse and gamepad access for each player on the fly. Under the hood it uses Apollo (a Sunshine fork) and Moonlight. Setup, pairing and connection are automatic. The interface comes in Russian and English, with light and dark themes.
+**EN.** Streamly is a simple Parsec-like app for a group of friends. One person presses "I'm the host", the others press "Connect" and join the host's desktop over a shared virtual network (NetBird, Radmin VPN, Tailscale or ZeroTier). Up to 4 players can connect at once. The host can grant or revoke keyboard, mouse and gamepad access for each player on the fly. Under the hood it uses Apollo (a Sunshine fork) and Moonlight. Setup, pairing and connection are automatic. The interface comes in Russian and English, with light and dark themes.
 
 ---
 
 Внутри работают готовые открытые проекты:
 - [Apollo](https://github.com/ClassicOldSong/Apollo) (форк Sunshine) на стороне хоста. Он захватывает экран и звук и эмулирует клавиатуру, мышь и геймпады через ViGEmBus. Права у каждого клиента свои.
 - [Moonlight](https://github.com/moonlight-stream/moonlight-qt) на стороне друга, показывает стрим.
-- [Radmin VPN](https://www.radmin-vpn.com/) даёт общую виртуальную сеть 26.x.x.x.
+- Общую виртуальную сеть даёт [NetBird](https://netbird.io/), [Radmin VPN](https://www.radmin-vpn.com/), [Tailscale](https://tailscale.com/) или [ZeroTier](https://www.zerotier.com/) — какая удобнее (см. [INSTALL.md](INSTALL.md)).
 
 Streamly сам ставит и настраивает Apollo, сопрягает Moonlight с хостом (PIN вводить не нужно) и управляет правами.
 
@@ -27,9 +27,11 @@ Streamly сам ставит и настраивает Apollo, сопрягае�
 
 В 0.6.2 — **ZeroTier как запасная сеть** рядом с Radmin VPN: если Radmin у кого-то не соединяет (ретранслятор, оператор), можно играть через ZeroTier. Streamly сам находит его адаптер, хост слушает в обеих сетях, приглашение несёт оба адреса, а видео через ZeroTier идёт пакетами, которые он не режет на фрагменты. Через Radmin всё работает как в 0.6.1.
 
+В 0.7 — **любые виртуальные сети** (упор на NetBird, плюс Tailscale и адаптеры, разрешённые вручную), **режим трансляции у хоста** («Стабильно», «Баланс», «Отклик», «Качество»), новый экран настроек, **«Проверка канала»** и проверка ПК игрока, меню Alt+Q вместо Alt+F2 и точнее автоподбор качества под канал. Подробно — [ниже](#что-нового-в-07).
+
 ## Скачать
 
-**[Streamly-Setup-0.6.2.exe](https://github.com/DenHaIz/Streamly/releases/latest/download/Streamly-Setup-0.6.2.exe)** — Windows 10/11 x64, [все релизы](https://github.com/DenHaIz/Streamly/releases).
+**[Streamly-Setup-0.7.0.exe](https://github.com/DenHaIz/Streamly/releases/latest/download/Streamly-Setup-0.7.0.exe)** — Windows 10/11 x64, [все релизы](https://github.com/DenHaIz/Streamly/releases).
 
 > **Друзьям:** короткая инструкция по установке и подключению — [INSTALL.md](INSTALL.md).
 > **Разработчикам:** состояние проекта, схема подключения и как выпускать версии — [HANDOFF.md](HANDOFF.md).
@@ -57,7 +59,7 @@ Streamly сам ставит и настраивает Apollo, сопрягае�
 
 В окне стрима **Alt+Q** (или **Ctrl+Shift+F2**) открывает меню Streamly (у хоста **Alt+F3** — меню хоста поверх игры, **Alt+F12** — забрать или вернуть управление у всех; все сочетания меняются в «Настройки → Общие → Горячие клавиши»), `Ctrl+Alt+Shift+X` переключает полный экран, а `Ctrl+Alt+Shift+Q` завершает трансляцию. Сочетания Streamly срабатывают только с клавиатуры того ПК, за которым нажаты.
 
-Если геймпад не работает в игре совсем (так бывает со старыми геймпадами), откройте «Настройки → Трансляция → Геймпады» (с 0.7 — «Настройки → Игрок → Геймпады»): там видно, какие геймпады видит Moonlight, а для невидимого есть мастер «Настроить кнопки».
+Если геймпад не работает в игре совсем (так бывает со старыми геймпадами), откройте «Настройки → Игрок → Геймпады» (до 0.7 — «Настройки → Трансляция → Геймпады»): там видно, какие геймпады видит Moonlight, а для невидимого есть мастер «Настроить кнопки».
 
 ## Как это устроено
 
@@ -149,9 +151,8 @@ npm run release -- --notes notes.md   # опубликовать релиз на
 
 При следующих запусках `npm run fetch-vendor` проверяет скачанные файлы по `vendor.lock.json`. `npm run pack` собирает распакованную версию без установщика.
 
-## В работе: 0.7
+## Что нового в 0.7
 
-Следующая версия — 0.7:
 - **Любые виртуальные сети**: упор на NetBird, а также Tailscale и адаптеры, разрешённые вручную (WireGuard, LanBro и т. п.); Radmin остаётся запасной. Ненужную сеть (например, рабочий NetBird) можно выключить.
 - **Режим трансляции у хоста** — «Стабильно», «Баланс», «Отклик» или «Качество». Он реально меняет поток: защиту от потерь, кодирование и битрейт у хоста, а у друзей с режимом «Как у хоста» — запас канала, плавность кадров и то, как быстро снижается качество. «Баланс» — ровно как в 0.6.
 - **Новый экран настроек**: вкладки «Общие», «Игрок», «Хост», «Сеть», «О программе», короткие названия, пояснение с цифрами при наведении на каждую настройку и вариант, ровные отступы и крупнее мелкий текст.
@@ -162,7 +163,7 @@ npm run release -- --notes notes.md   # опубликовать релиз на
 - **Проверка ПК игрока** (перенесено из сетевой проверки DriveUP): программы, которые перехватывают трафик (zapret, winws, GoodbyeDPI, WinDivert), «ускорители» сети, интернет через VPN, энергосбережение Wi-Fi от сети (с кнопкой «Исправить»), энергосбережение Ethernet, обрывы связи за неделю; долгая проверка Wi-Fi (2 минуты) ловит фоновый поиск сетей.
 - **«Проверка связи» и подсказки для всех сетей**: NetBird, Tailscale, «хост из сети, которой у вас нет», прямое соединение или через ретранслятор; значок сети вверху и адреса хоста подписаны сетью.
 
-Сделанное и оставшееся — в [HANDOFF.md](HANDOFF.md) («Версия 0.7 в работе»).
+Подробности и замеры на реальных ПК — в [HANDOFF.md](HANDOFF.md).
 
 ## Что стоит проверить на живых ПК
 

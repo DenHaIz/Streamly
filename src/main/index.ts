@@ -341,6 +341,13 @@ void app.whenReady().then(() => {
   const installer = new ApolloInstaller(join(vendorDir, 'apollo', 'Apollo-setup.exe'), process.execPath, expectedApolloHash())
   const apollo = new ApolloApi(() => secrets.get().apollo)
   const helper = new Helper(join(vendorDir, 'helper', 'StreamlyHelper.exe'), log)
+  // Счётчики адаптеров на несколько адресов за один опрос хоста: один запрос к помощнику, а не по запросу на адрес
+  // (помощник выполняет команды по одной — лишние задерживают поднятие меню поверх игры).
+  let netInfoCache: { at: number; p: ReturnType<Helper['netInfo']> } | undefined
+  const netInfoShared = (): ReturnType<Helper['netInfo']> => {
+    if (!netInfoCache || Date.now() - netInfoCache.at > 500) netInfoCache = { at: Date.now(), p: helper.netInfo() }
+    return netInfoCache.p
+  }
   const host = new HostController({
     settings,
     secrets,
@@ -362,7 +369,7 @@ void app.whenReady().then(() => {
     bundledApolloVersion: bundledApolloVersion(),
     sentBytes: async (address) => {
       if (!helper.available) return undefined
-      return (await helper.netInfo()).find((a) => a.addresses.includes(address))?.sent
+      return (await netInfoShared()).find((a) => a.addresses.includes(address))?.sent
     },
     displaysCache: (() => {
       const file = new JsonFile<{ list: HostDisplay[] }>(join(dataDir, 'displays.json'), () => ({ list: [] }))

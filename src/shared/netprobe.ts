@@ -17,6 +17,13 @@ export const PROBE_PACKET = 1100
  * (заголовок ZeroTier) — при 1280 это 1415 байт, без фрагментов. Пакетов на четверть меньше, чем при 1024.
  */
 export const ZEROTIER_PACKET = 1280
+
+/**
+ * Видеопакет через NetBird, Tailscale и другие сети на WireGuard: MTU туннеля 1280 (NetBird, Tailscale) — 1420.
+ * 1024 + 28 (RTP и заголовок Moonlight) + 28 (возможное шифрование Apollo) + 28 (IP/UDP) = 1108 байт: влезает в любой.
+ * Это и размер, который Moonlight сам берёт для «удалённых» адресов (Radmin).
+ */
+export const VPN_PACKET = 1024
 /** Ступени замера: от 6 Мбит/с, каждая в 1,6 раза быстрее, по 400 мс (весь замер — 2–4 с). */
 export const PROBE_START_KBPS = 6000
 export const PROBE_GROWTH = 1.6
@@ -218,6 +225,28 @@ export class CongestionWatch {
       count: window.length
     }
   }
+
+  /**
+   * Скачки пинга за последнюю минуту: ответы медленнее основы больше чем на SPIKE_MS (или потерянные среди пришедших).
+   * Возвращает число и худшую задержку, если всплесков не меньше SPIKE_COUNT; иначе undefined.
+   */
+  spikes(at: number): { count: number; maxMs: number } | undefined {
+    const base = this.baseMs()
+    const recent = this.samples.filter((s) => s.at >= at - 60_000)
+    if (base === undefined || recent.length < 30) return undefined
+    const ok = recent.filter((s) => s.rtt !== null)
+    // Все потеряны — пропавший путь UDP, а не скачки (см. congested).
+    if (ok.length < recent.length / 2) return undefined
+    const high = ok.filter((s) => (s.rtt as number) > base + CongestionWatch.SPIKE_MS)
+    const lost = recent.length - ok.length
+    const count = high.length + lost
+    if (count < CongestionWatch.SPIKE_COUNT) return undefined
+    const maxMs = Math.round(Math.max(...high.map((s) => s.rtt as number), base + CongestionWatch.SPIKE_MS))
+    return { count, maxMs }
+  }
+
+  static readonly SPIKE_MS = 200
+  static readonly SPIKE_COUNT = 3
 
   /** Перегрузка держится не меньше HOLD_MS. */
   congested(at: number): boolean {

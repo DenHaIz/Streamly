@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events'
 import WebSocket from 'ws'
 import { NO_INPUT, type InputPerms } from '@shared/perms'
 import { parseHostMessage, PROTOCOL_VERSION, SIGNALING_PORT, type ClientMessage, type HostMessage } from '@shared/protocol'
-import type { ClientState, DiscoveredHost, ErrorCode, HostSource, QualityProfile, StreamPolicy, StreamSettings, VpnKind } from '@shared/types'
+import { DEFAULT_NET_ORDER, type ClientState, type DiscoveredHost, type ErrorCode, type HostSource, type NetSettings, type PingStats, type QualityProfile, type StreamPolicy, type StreamSettings, type VpnKind } from '@shared/types'
 import type { SecretsService, SettingsService } from '../../settings'
 import { streamParams, type MoonlightProcess } from '../moonlight/runner'
 import { autoProfile, lowerProfile, profileForBitrate, relaySuspect } from './quality'
@@ -16,6 +16,7 @@ import {
   NET_MEMORY_TTL_MS,
   probeTarget,
   startBitrate,
+  VPN_PACKET,
   ZEROTIER_PACKET,
   type DecoderCaps,
   type ProbeOutcome
@@ -74,8 +75,14 @@ export interface ClientDeps {
   resumeWindowMs?: number
   /** Какие кодеки видеокарта этого ПК декодирует аппаратно (для выбора HEVC или AV1). */
   decoders?: () => Promise<DecoderCaps | undefined>
-  /** Через какую свою сеть идём к адресу (Radmin, ZeroTier) — для размера видеопакета. */
+  /** Через какую свою сеть идём к адресу (Radmin, ZeroTier, NetBird…) — для размера видеопакета. */
   linkKind?: (address: string) => VpnKind | undefined
+  /** Какую сеть предпочитать, когда хост виден через несколько. */
+  netPrefer?: () => NetSettings['prefer']
+  /** NetBird/Tailscale: до адреса напрямую (true), через ретранслятор (false) или неизвестно. */
+  pathDirect?: (address: string) => boolean | undefined
+  /** Пинг интернета за seconds секунд (для причины скачков пинга во время игры). */
+  internetSample?: (seconds: number) => Promise<PingStats | undefined>
   /** Пинги до хоста по UDP (слежение за перегрузкой), мс. */
   pingIntervalMs?: number
   /** Сколько связь должна идти без проблем, чтобы запомнить битрейт удачным. */
@@ -225,9 +232,16 @@ export class ClientController extends EventEmitter {
   getHosts(): DiscoveredHost[] {
     const all = [...this.hosts.values()]
     const kind = (h: DiscoveredHost) => this.d.linkKind?.(h.address)
-    // Хост и в Radmin, и в ZeroTier отвечает с обоих адресов: показываем один раз, через Radmin (основная сеть).
+    const prefer = this.d.netPrefer?.() ?? 'auto'
+    const order = prefer === 'auto' ? DEFAULT_NET_ORDER : [prefer, ...DEFAULT_NET_ORDER.filter((k) => k !== prefer)]
+    const rank = (h: DiscoveredHost): number => {
+      const k = kind(h)
+      return k ? order.indexOf(k) : order.length
+    }
+    // Хост в нескольких сетях отвечает с каждого адреса: показываем один раз — через предпочтительную сеть.
     const twin = (h: DiscoveredHost): boolean =>
-      h.online && kind(h) === 'zerotier' && all.some((o) => o !== h && o.online && o.name === h.name && o.maxSlots === h.maxSlots && kind(o) === 'radmin')
+      h.online &&
+      all.some((o) => o !== h && o.online && o.name === h.name && o.maxSlots === h.maxSlots && kind(o) !== kind(h) && (rank(o) < rank(h) || (rank(o) === rank(h) && o.address < h.address)))
     return all.filter((h) => !twin(h)).sort((a, b) => Number(b.online) - Number(a.online) || b.lastSeen - a.lastSeen)
   }
 
@@ -332,6 +346,9 @@ export class ClientController extends EventEmitter {
       capLowered: undefined,
       autoLowered: false,
       relaySuspect: false,
+      via: undefined,
+      viaDirect: undefined,
+      pingSpikes: undefined,
       inputRequest: undefined,
       inputPaused: false
     })
@@ -686,10 +703,20 @@ export class ClientController extends EventEmitter {
     let stream = codec === chosen.codec ? chosen : { ...chosen, codec }
     if (codec !== chosen.codec) this.log(`codec: ${codec}${constrained ? ' (bitrate limited by the channel)' : ''}`)
     // Через ZeroTier Moonlight считает сеть локальной и взял бы пакеты по 1392 байта: ZeroTier порезал бы их
-    // на два фрагмента. Размер, выбранный вручную, не трогаем.
-    if (stream.packetSize === 0 && this.d.linkKind?.(address) === 'zerotier') {
+    // на два фрагмента. NetBird, Tailscale и другие сети на WireGuard — MTU 1280–1420: там пакет как в Radmin, 1024.
+    // Размер, выбранный вручную, не трогаем.
+    const via = this.d.linkKind?.(address)
+    if (stream.packetSize === 0 && via === 'zerotier') {
       stream = { ...stream, packetSize: ZEROTIER_PACKET }
       this.log(`via ZeroTier: video packets of ${ZEROTIER_PACKET} bytes`)
+    } else if (stream.packetSize === 0 && (via === 'netbird' || via === 'tailscale' || via === 'other')) {
+      stream = { ...stream, packetSize: VPN_PACKET }
+      this.log(`via ${via}: video packets of ${VPN_PACKET} bytes`)
+    }
+    const viaDirect = this.d.pathDirect?.(address)
+    if (via !== this.state.via || viaDirect !== this.state.viaDirect) {
+      this.set({ via, viaDirect })
+      if (via) this.log(`network path: ${via}${viaDirect === undefined ? '' : viaDirect ? ' (direct)' : ' (relayed)'}`)
     }
     const startedAt = Date.now()
     const proc = this.d.moonlight.stream(address, stream, native, this.state.policy)
@@ -1087,6 +1114,7 @@ export class ClientController extends EventEmitter {
         this.send({ t: 'netCongestion', on: congested })
         this.log(congested ? `network congested (queue ${queueMs} ms)` : 'network congestion cleared')
       }
+      if (playing) this.checkSpikes(attempt, now)
       if (!playing) return
       if (congested) {
         if (this.autoRaiseTimer) clearTimeout(this.autoRaiseTimer)
@@ -1097,6 +1125,31 @@ export class ClientController extends EventEmitter {
       }
       this.trackClean(congested || !!this.state.poorNetwork)
     }, 1000)
+  }
+
+  private spikeCheckAt = 0
+
+  /**
+   * Пинг до хоста скачет (несколько всплесков за минуту): говорим игроку и выясняем причину —
+   * 10 с пингуем интернет: скачет и он — дело в линии игрока (Wi-Fi, загрузки), иначе — в пути через сеть.
+   * Не чаще раза в 5 минут.
+   */
+  private checkSpikes(attempt: number, now: number): void {
+    if (now - this.spikeCheckAt < 5 * 60_000) return
+    const sp = this.watch.spikes(now)
+    if (!sp) return
+    this.spikeCheckAt = now
+    this.set({ pingSpikes: { maxMs: sp.maxMs, count: sp.count, at: Date.now() } })
+    this.log(`ping spikes to host: ${sp.count} in a minute, up to ${sp.maxMs} ms`)
+    void this.d
+      .internetSample?.(10)
+      .then((net) => {
+        if (attempt !== this.attempt || !this.state.pingSpikes || !net) return
+        const lineBad = net.lost === net.sent || net.spikes >= 2 || net.maxMs - net.medianMs > 150
+        this.set({ pingSpikes: { ...this.state.pingSpikes, cause: lineBad ? 'line' : 'route' } })
+        this.log(`ping spikes cause: ${lineBad ? 'player line (internet spikes too)' : 'network path (internet is stable)'}; internet med ${net.medianMs} max ${net.maxMs} lost ${net.lost}/${net.sent}`)
+      })
+      .catch(() => undefined)
   }
 
   /**

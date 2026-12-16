@@ -10,15 +10,16 @@ import {
 import type { VpnLink } from '@shared/types'
 import { run } from '../../elevate'
 import { isProbePacket } from './probe'
-import { broadcastOf, inLink, isRadminIp, linkFor } from './vpn'
+import { broadcastOf, hasBroadcast, inLink, isRadminIp, linkFor } from './vpn'
 
 /**
- * Можно ли принимать запросы с этого адреса: сеть Radmin, подсети своих адаптеров ZeroTier и локальная машина.
+ * Можно ли принимать запросы с этого адреса: сеть Radmin, подсети своих сетей (ZeroTier, NetBird, Tailscale, разрешённые
+ * вручную) и локальная машина.
  * Обычная локальная сеть (Wi-Fi, провайдер) — нет.
  */
 export function isAllowedPeer(ip: string, extra: string[] = [], links: VpnLink[] = []): boolean {
   const v4 = ip.replace(/^::ffff:/, '')
-  return isRadminIp(v4) || v4 === '127.0.0.1' || extra.includes(v4) || links.some((l) => l.kind === 'zerotier' && inLink(v4, l))
+  return isRadminIp(v4) || v4 === '127.0.0.1' || extra.includes(v4) || links.some((l) => l.kind !== 'radmin' && inLink(v4, l))
 }
 
 /** Хост: отвечает на UDP-запросы поиска. */
@@ -183,7 +184,7 @@ export function probeHosts(opts: {
           }
         }
         let broadcast = false
-        if (g.link) {
+        if (g.link && hasBroadcast(g.link.kind)) {
           try {
             s.setBroadcast(true)
             broadcast = true

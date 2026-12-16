@@ -44,6 +44,8 @@ describe('connection test', () => {
   const net: NetStatus = {
     radmin: { installed: true, connected: true, ip: '26.0.0.2' },
     zerotier: off,
+    netbird: off,
+    tailscale: off,
     links: [{ kind: 'radmin', ip: '26.0.0.2', prefix: 8, adapterName: 'Radmin VPN' }]
   }
   const run = (ports: Record<number, PortState>, rtt?: number, extra: Partial<Parameters<typeof diagnoseHost>[1]> = {}, address = '26.0.0.5') =>
@@ -88,7 +90,7 @@ describe('connection test', () => {
   })
 
   it('no Radmin on this PC', async () => {
-    const r = await run(all('open'), 10, { net: { radmin: off, zerotier: off, links: [] } })
+    const r = await run(all('open'), 10, { net: { radmin: off, zerotier: off, netbird: off, tailscale: off, links: [] } })
     expect(r.summary).toBe('noRadmin')
   })
 
@@ -96,6 +98,8 @@ describe('connection test', () => {
     const zt: NetStatus = {
       radmin: off,
       zerotier: { installed: true, connected: true, ip: '10.147.17.4' },
+      netbird: off,
+      tailscale: off,
       links: [{ kind: 'zerotier', ip: '10.147.17.4', prefix: 24, adapterName: 'ZeroTier One [abc]' }]
     }
     const r = await run(all('open'), 20, { net: zt }, '10.147.17.9')

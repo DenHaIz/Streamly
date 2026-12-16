@@ -2,6 +2,7 @@
 import type { InputPerms } from './perms'
 import type {
   AppInfo,
+  ChannelReport,
   CheckReport,
   ClientState,
   DeepPartial,
@@ -53,6 +54,8 @@ export interface StreamlyBridge {
   getSettings(): Promise<Settings>
   updateSettings(patch: DeepPartial<Settings>): Promise<Settings>
   getNet(): Promise<NetStatus>
+  /** Заново опросить адаптеры и программы сетей (NetBird, Tailscale) — для «Настройки → Сеть». */
+  scanNet(): Promise<NetStatus>
   getAppInfo(): Promise<AppInfo>
   openExternal(url: string): Promise<void>
   copyText(text: string): Promise<void>
@@ -133,6 +136,8 @@ export interface StreamlyBridge {
     connect(address: string, inviteCode?: string): Promise<void>
     /** Проверка связи с хостом по адресу: Radmin, ping, порты Streamly и Apollo. */
     diagnose(address: string): Promise<CheckReport>
+    /** «Проверка канала»: 20 с пинга хоста и интернета одновременно, Wi-Fi и вывод. Без адреса — только интернет и Wi-Fi. */
+    channelCheck(address?: string): Promise<ChannelReport>
     cancel(): Promise<void>
     reset(): Promise<void>
     /** Выключить себе (true) или вернуть клавиатуру, мышь, геймпад. */
@@ -174,6 +179,7 @@ export const IPC = {
   getSettings: 'settings:get',
   updateSettings: 'settings:update',
   getNet: 'net:get',
+  scanNet: 'net:scan',
   getAppInfo: 'app:info',
   openExternal: 'app:openExternal',
   copyText: 'app:copy',
@@ -220,6 +226,7 @@ export const IPC = {
   clientGetHosts: 'client:getHosts',
   clientConnect: 'client:connect',
   clientDiagnose: 'client:diagnose',
+  clientChannelCheck: 'client:channelCheck',
   clientCancel: 'client:cancel',
   clientReset: 'client:reset',
   clientSetSelfOff: 'client:setSelfOff',

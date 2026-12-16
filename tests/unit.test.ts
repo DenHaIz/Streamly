@@ -86,7 +86,7 @@ describe('radmin and zerotier', () => {
       adapterName: 'Radmin VPN'
     })
     const none = detectNetworks({ Ethernet: [{ ...base, address: '10.0.0.2', family: 'IPv4' }] })
-    expect(none).toEqual({ radmin: off, zerotier: off, links: [] })
+    expect(none).toEqual({ radmin: off, zerotier: off, netbird: off, tailscale: off, links: [] })
   })
 
   it('detects ZeroTier by adapter name (or the name the helper found by driver), Radmin stays first', () => {
@@ -99,7 +99,7 @@ describe('radmin and zerotier', () => {
     expect(n.links[1].prefix).toBe(24)
     // Переименованное подключение — по подсказке помощника.
     expect(detectNetworks({ 'Игры': [zt] }).links).toEqual([])
-    expect(detectNetworks({ 'Игры': [zt] }, new Set(['Игры'])).zerotier.ip).toBe('10.147.17.4')
+    expect(detectNetworks({ 'Игры': [zt] }, { ztNames: new Set(['Игры']) }).zerotier.ip).toBe('10.147.17.4')
     // Сеть ещё не выдала адрес (169.254.x): установлен, но не подключён.
     expect(detectNetworks({ 'ZeroTier One [x]': [{ ...zt, address: '169.254.3.4', netmask: '255.255.0.0' }] }).zerotier).toEqual({
       installed: true,

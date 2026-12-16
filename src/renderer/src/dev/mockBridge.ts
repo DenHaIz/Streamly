@@ -22,13 +22,20 @@ let settings: Settings = {
   nickname: 'Алексей',
   deviceId: '00000000-0000-4000-8000-000000000000'
 }
-// ?radmin=0 — Radmin не подключён, ?zt=1 — подключён ZeroTier.
+// ?radmin=0 — Radmin не подключён, ?zt=1 — подключён ZeroTier, ?nb=1 — NetBird, ?ts=1 — Tailscale.
 const radmin: VpnStatus = params.get('radmin') === '0' ? { installed: true, connected: false } : { installed: true, connected: true, ip: '26.14.88.201', adapterName: 'Radmin VPN' }
 const zerotier: VpnStatus = params.get('zt') === '1' ? { installed: true, connected: true, ip: '10.147.17.4', adapterName: 'ZeroTier One [8056c2e21c000001]' } : { installed: false, connected: false }
+const netbird: VpnStatus = params.get('nb') === '1' ? { installed: true, connected: true, ip: '100.92.14.7', adapterName: 'wt0' } : { installed: false, connected: false }
+const tailscale: VpnStatus = params.get('ts') === '1' ? { installed: true, connected: true, ip: '100.101.5.33', adapterName: 'Tailscale' } : { installed: false, connected: false }
 const net: NetStatus = {
   radmin,
   zerotier,
+  netbird,
+  tailscale,
+  candidates: [{ name: 'LanBro', description: 'WireGuard Tunnel', ip: '10.66.0.5' }],
   links: [
+    ...(netbird.ip ? [{ kind: 'netbird' as const, ip: netbird.ip, prefix: 16, adapterName: 'wt0' }] : []),
+    ...(tailscale.ip ? [{ kind: 'tailscale' as const, ip: tailscale.ip, prefix: 10, adapterName: 'Tailscale' }] : []),
     ...(radmin.ip ? [{ kind: 'radmin' as const, ip: radmin.ip, prefix: 8, adapterName: 'Radmin VPN' }] : []),
     ...(zerotier.ip ? [{ kind: 'zerotier' as const, ip: zerotier.ip, prefix: 24, adapterName: zerotier.adapterName ?? '' }] : [])
   ]
@@ -135,6 +142,7 @@ const bridge: StreamlyBridge = {
     return settings
   },
   getNet: async () => net,
+  scanNet: async () => { await wait(500); return net },
   getAppInfo: async () => ({ version: '0.1.0-dev', moonlightAvailable: true, apolloBundled: true, apolloInstalled: false, platform: 'web' }),
   openExternal: async (url) => void window.open(url, '_blank'),
   copyText: async (text) => void navigator.clipboard?.writeText(text).catch(() => undefined),
@@ -322,6 +330,20 @@ const bridge: StreamlyBridge = {
           { id: 'streamly', status: 'ok', value: '47900' },
           bad ? { id: 'apollo', status: 'fail', hint: 'apolloFirewall', value: '47984, 47989, 48010' } : { id: 'apollo', status: 'ok', value: '47984, 47989, 48010' }
         ]
+      }
+    },
+    async channelCheck(address) {
+      await wait(2500)
+      const spiky = address?.endsWith('.99')
+      return {
+        address,
+        kind: 'radmin',
+        host: address ? { sent: 80, lost: spiky ? 3 : 0, minMs: 24, medianMs: 31, p95Ms: spiky ? 640 : 44, maxMs: spiky ? 980 : 52, spikes: spiky ? 7 : 0 } : undefined,
+        internet: { sent: 80, lost: 0, minMs: 6, medianMs: 8, p95Ms: 12, maxMs: 19, spikes: 0 },
+        wifi: false,
+        verdict: !address ? 'ok' : spiky ? 'route' : 'ok',
+        alternatives: spiky ? ['netbird'] : [],
+        at: Date.now()
       }
     },
     async connect(address) {

@@ -40,9 +40,10 @@ try {
   }
   if ($Firewall) {
     Get-NetFirewallRule -DisplayName '${FIREWALL_RULE}' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
-    # Только порты Streamly и только из сети Radmin и подсетей своих адаптеров: LocalSubnet — это и подсеть
-    # ZeroTier (адрес выдаёт его сеть, заранее неизвестен), и локальная сеть для отладки.
-    $remote = @('26.0.0.0/8', 'LocalSubnet')
+    # Только порты Streamly и только из сети Radmin, из 100.64.0.0/10 (NetBird, Tailscale: адрес Tailscale на адаптере /32,
+    # LocalSubnet его соседей не покрывает) и подсетей своих адаптеров: LocalSubnet — это и подсеть ZeroTier (адрес выдаёт
+    # его сеть, заранее неизвестен), и другие сети, разрешённые вручную, и локальная сеть для отладки.
+    $remote = @('26.0.0.0/8', '100.64.0.0/10', 'LocalSubnet')
     New-NetFirewallRule -DisplayName '${FIREWALL_RULE}' -Direction Inbound -Action Allow -Program $Program -Protocol TCP -LocalPort ${SIGNALING_PORT} -RemoteAddress $remote -Profile Any | Out-Null
     New-NetFirewallRule -DisplayName '${FIREWALL_RULE}' -Direction Inbound -Action Allow -Program $Program -Protocol UDP -LocalPort ${DISCOVERY_PORT} -RemoteAddress $remote -Profile Any | Out-Null
     $steps += 'firewall'
@@ -83,7 +84,7 @@ try {
 // Вывод в UTF-8, чтобы корректно сравнить путь с кириллицей (имя пользователя Windows).
 const FIREWALL_QUERY =
   "[Console]::OutputEncoding = [Text.Encoding]::UTF8; " +
-  `(Get-NetFirewallRule -DisplayName '${FIREWALL_RULE}' -ErrorAction SilentlyContinue | Get-NetFirewallApplicationFilter).Program`
+  `$r = Get-NetFirewallRule -DisplayName '${FIREWALL_RULE}' -ErrorAction SilentlyContinue; ($r | Get-NetFirewallApplicationFilter).Program; ($r | Get-NetFirewallAddressFilter).RemoteAddress`
 
 export interface ApolloInstallStatus {
   installed: boolean
@@ -162,7 +163,8 @@ export class ApolloInstaller {
     return {
       installed: svc !== 'missing' || existsSync(exe),
       running: svc === 'running',
-      firewall: hasProgram(fw.stdout, this.programPath),
+      // Правило до 0.7 без 100.64.0.0/10 — пересоздать (то же окно UAC при следующем «Я хост»).
+      firewall: hasProgram(fw.stdout, this.programPath) && /100\.64\.0\.0\/(10|255\.192\.0\.0)/.test(fw.stdout),
       gamepadDriver: vigem !== 'missing',
       sunshineRunning: sunshine === 'running',
       serviceControl: svc !== 'missing' && manual && sd.stdout.includes(SERVICE_ACE),

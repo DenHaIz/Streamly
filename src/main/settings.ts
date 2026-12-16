@@ -107,6 +107,19 @@ export function normalizePadMappings(v: unknown): Record<string, string> {
   return out
 }
 
+const NET_KINDS = ['radmin', 'zerotier', 'netbird', 'tailscale', 'other'] as const
+
+/** Настройки сетей: известные значения, имена адаптеров — короткие строки без управляющих символов. */
+export function normalizeNet(v: unknown): Settings['net'] {
+  const n = (v && typeof v === 'object' ? v : {}) as Partial<Settings['net']>
+  const prefer = n.prefer === 'auto' || (NET_KINDS as readonly string[]).includes(String(n.prefer)) ? (n.prefer as Settings['net']['prefer']) : 'auto'
+  const disabled = Array.isArray(n.disabled) ? [...new Set(n.disabled.filter((k) => (NET_KINDS as readonly string[]).includes(String(k))))] : []
+  const extraAdapters = Array.isArray(n.extraAdapters)
+    ? [...new Set(n.extraAdapters.filter((a): a is string => typeof a === 'string' && a.length > 0 && a.length <= 128 && !/[\x00-\x1f]/.test(a)))].slice(0, 8)
+    : []
+  return { prefer, disabled, extraAdapters }
+}
+
 export function normalizeSettings(s: Settings): Settings {
   const d = DEFAULT_SETTINGS
   const st = s.stream
@@ -191,6 +204,7 @@ export function normalizeSettings(s: Settings): Settings {
     },
     showAdvanced: bool(s.showAdvanced, d.showAdvanced),
     hotkeys: normalizeHotkeys(s.hotkeys),
+    net: normalizeNet(s.net),
     recentHosts: Array.isArray(s.recentHosts)
       ? s.recentHosts
           .filter((h) => h && typeof h.address === 'string' && /^[\d.]+$/.test(h.address))

@@ -24,7 +24,7 @@ import { join } from 'node:path'
 import { EVENT_CHANNEL, IPC, type BridgeEvent, type BridgeEvents, type JoinDecision, type NavTarget } from '@shared/ipc'
 import { inviteMessage, inviteParams } from '@shared/invite'
 import type { InputPerms } from '@shared/perms'
-import type { ClientState, DeepPartial, HostDisplay, HostState, HotkeyName, HotkeyStatus, Invite, NetStatus, PadDeviceView, Settings } from '@shared/types'
+import type { ChannelReport, ClientState, DeepPartial, HostDisplay, HostState, HotkeyName, HotkeyStatus, Invite, NetSettings, NetStatus, PadDeviceView, Settings, VpnKind } from '@shared/types'
 import { comboOf } from '@shared/hotkeys'
 import { parseInviteLink } from '@shared/protocol'
 import { SecretsService, SettingsService } from './settings'
@@ -35,7 +35,9 @@ import { ApolloInstaller } from './services/apollo/installer'
 import { HostController } from './services/host/controller'
 import { ClientController } from './services/client/controller'
 import { MoonlightRunner } from './services/moonlight/runner'
-import { detectNetworks, linkFor, netOnline } from './services/net/vpn'
+import { detectNetworks, hasBroadcast, linkFor, netOnline, pickAddress } from './services/net/vpn'
+import { NETBIRD_EXE, peerInfo, peerTargets, readNetbird, readTailscale, type VendorNet } from './services/net/vendors'
+import { channelVerdict, pingHost, pingInternet, pingStats, unstable, wifiSignal } from './services/net/channel'
 import { probeHosts, vpnNeighbors } from './services/net/discovery'
 import { diagnoseHost, probePort } from './services/net/diagnose'
 import { UpdateService } from './services/update/updater'
@@ -109,7 +111,24 @@ function initLog(dir: string): void {
 let win: BrowserWindow | null = null
 /** Имена адаптеров ZeroTier по описанию драйвера (от помощника): подключение в Windows могли переименовать. */
 const ztNames = new Set<string>()
-let net: NetStatus = detectNetworks()
+/** Описания адаптеров и адаптеры со шлюзом (от помощника): узнать переименованные NetBird и кандидатов в «другие сети». */
+const adapterDescriptions = new Map<string, string>()
+const gatewayAdapters = new Set<string>()
+/** NetBird и Tailscale по `status --json` их программ (раз в 30 с, только если установлены). */
+const vendor: { netbird: VendorNet | null; tailscale: VendorNet | null } = { netbird: null, tailscale: null }
+/** Настройки сетей (до загрузки настроек — по умолчанию). */
+let netPrefs: NetSettings = { prefer: 'auto', disabled: [], extraAdapters: [] }
+function detect(): NetStatus {
+  return detectNetworks(undefined, {
+    ztNames,
+    descriptions: adapterDescriptions,
+    gateways: gatewayAdapters,
+    netbird: vendor.netbird?.ip ? { ip: vendor.netbird.ip, prefix: vendor.netbird.prefix ?? 16 } : undefined,
+    tailscale: vendor.tailscale?.ips,
+    net: netPrefs
+  })
+}
+let net: NetStatus = detect()
 
 /**
  * Приглашение с адресом, до которого у этого ПК есть своя сеть: хост с Radmin и ZeroTier даёт оба,
@@ -117,7 +136,7 @@ let net: NetStatus = detectNetworks()
  */
 function localInvite(inv: Invite): Invite {
   const all = [inv.address, ...(inv.alt ?? [])]
-  const best = all.find((a) => linkFor(a, net.links)) ?? inv.address
+  const best = pickAddress(all, net.links, netPrefs.prefer) ?? inv.address
   const alt = all.filter((a) => a !== best)
   return { ...inv, address: best, ...(alt.length ? { alt } : {}) }
 }
@@ -365,8 +384,15 @@ void app.whenReady().then(() => {
       return { width: Math.round(d.size.width * d.scaleFactor), height: Math.round(d.size.height * d.scaleFactor), fps: Math.round(d.displayFrequency || 60) }
     },
     probe: (targets, onFound) => probeHosts({ links: net.links, targets, onFound }),
-    neighbors: async () => (await Promise.all(net.links.map((l) => vpnNeighbors(l).catch((): string[] => [])))).flat(),
+    // ARP — в сетях с broadcast (Radmin, ZeroTier); в NetBird и Tailscale — участники по данным их программ (только включённые сети).
+    neighbors: async () => [
+      ...(await Promise.all(net.links.filter((l) => hasBroadcast(l.kind)).map((l) => vpnNeighbors(l).catch((): string[] => [])))).flat(),
+      ...peerTargets([vendor.netbird, vendor.tailscale]).filter((ip) => linkFor(ip, net.links))
+    ],
     linkKind: (address) => linkFor(address, net.links)?.kind,
+    netPrefer: () => netPrefs.prefer,
+    pathDirect: (address) => peerInfo([vendor.netbird, vendor.tailscale], address)?.direct,
+    internetSample: async (seconds) => pingStats(await pingInternet({ count: seconds * 4, intervalMs: 250 })),
     moonlightLog: (since) => moonlight.logTail(since),
     wifi: async () => (helper.available ? !!internetAdapter(await helper.netInfo())?.wifi : false),
     isHung: async (pid) => (helper.available ? helper.hung(pid) : false),
@@ -987,8 +1013,14 @@ void app.whenReady().then(() => {
   settings.on('change', refreshTray)
   updates.on('state', refreshTray)
 
+  netPrefs = settings.get().net
+  settings.on('change', (s: Settings) => {
+    if (JSON.stringify(s.net) === JSON.stringify(netPrefs)) return
+    netPrefs = s.net
+    refreshNet()
+  })
   const refreshNet = (): NetStatus => {
-    const next = detectNetworks(undefined, ztNames)
+    const next = detect()
     if (JSON.stringify(next) !== JSON.stringify(net)) {
       net = next
       log(`[net] ${JSON.stringify(net)}`)
@@ -999,20 +1031,35 @@ void app.whenReady().then(() => {
     return net
   }
   setInterval(refreshNet, 4000)
-  // Адаптеры ZeroTier по описанию драйвера (на случай переименованного подключения): раз в минуту хватает.
-  // Только если ZeroTier установлен: иначе помощник запускался бы у всех ради пустого ответа.
+  // Адаптеры по описанию драйвера (переименованные ZeroTier и NetBird, кандидаты в «другие сети»): раз в минуту хватает.
+  // Только если стоит ZeroTier или NetBird (или открыты «Настройки → Сеть»): иначе помощник запускался бы у всех ради пустого ответа.
   const ztDir = join(process.env.ProgramData ?? 'C:\\ProgramData', 'ZeroTier', 'One')
-  const refreshZtNames = async (): Promise<void> => {
-    if (!helper.available || !existsSync(ztDir)) return
+  const refreshAdapters = async (force = false): Promise<void> => {
+    if (!helper.available || (!force && !existsSync(ztDir) && !existsSync(NETBIRD_EXE))) return
     const list = await helper.netInfo().catch(() => null)
     // Помощник не ответил — оставляем прежние имена, а не теряем переименованный адаптер на минуту.
     if (!list) return
     ztNames.clear()
-    for (const a of list) if (/zerotier/i.test(a.description)) ztNames.add(a.name)
+    adapterDescriptions.clear()
+    gatewayAdapters.clear()
+    for (const a of list) {
+      if (/zerotier/i.test(a.description)) ztNames.add(a.name)
+      adapterDescriptions.set(a.name, a.description)
+      if (a.gateway) gatewayAdapters.add(a.name)
+    }
     refreshNet()
   }
-  void refreshZtNames()
-  setInterval(() => void refreshZtNames(), 60_000)
+  void refreshAdapters()
+  setInterval(() => void refreshAdapters(), 60_000)
+  // NetBird и Tailscale: адрес, маска сети и участники (для поиска хостов и «прямо или через ретранслятор»).
+  const refreshVendors = async (): Promise<void> => {
+    const [nb, ts] = await Promise.all([readNetbird().catch(() => null), readTailscale().catch(() => null)])
+    vendor.netbird = nb
+    vendor.tailscale = ts
+    refreshNet()
+  }
+  void refreshVendors()
+  setInterval(() => void refreshVendors(), 30_000)
 
   const trusted = (e: IpcMainInvokeEvent): boolean => {
     const url = e.senderFrame?.url ?? ''
@@ -1027,6 +1074,10 @@ void app.whenReady().then(() => {
   handle(IPC.getSettings, () => settings.get())
   handle(IPC.updateSettings, (patch: DeepPartial<Settings>) => settings.update(patch))
   handle(IPC.getNet, () => refreshNet())
+  handle(IPC.scanNet, async () => {
+    await Promise.all([refreshAdapters(true), refreshVendors()])
+    return refreshNet()
+  })
   handle(IPC.getAppInfo, () => ({
     version: appVersion,
     moonlightAvailable: moonlight.available,
@@ -1197,6 +1248,42 @@ void app.whenReady().then(() => {
     if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(a)) return { target: a, items: [], summary: 'badAddress' }
     const report = await diagnoseHost(a, { net: refreshNet(), moonlightAvailable: moonlight.available })
     log(`[diag] ${a}: ${report.summary} ${report.items.map((i) => `${i.id}=${i.status}${i.value ? `(${i.value})` : ''}`).join(' ')}`)
+    return report
+  })
+  handle(IPC.clientChannelCheck, async (address?: string): Promise<ChannelReport> => {
+    const a = typeof address === 'string' && /^\d{1,3}(\.\d{1,3}){3}$/.test(address.trim()) ? address.trim() : undefined
+    await refreshVendors().catch(() => undefined)
+    const n = refreshNet()
+    const link = a ? linkFor(a, n.links) : undefined
+    // 20 с по 4 пинга в секунду: хватает, чтобы поймать всплески очереди и (часто) поиск сетей Wi-Fi.
+    const count = 80
+    const intervalMs = 250
+    const [hostSamples, netSamples, wifi] = await Promise.all([
+      a ? pingHost(a, { bindIp: link?.ip, count, intervalMs }) : Promise.resolve(undefined),
+      pingInternet({ count, intervalMs }),
+      helper.available ? helper.netInfo().then((l) => !!internetAdapter(l)?.wifi).catch(() => false) : Promise.resolve(false)
+    ])
+    const signal = wifi ? await wifiSignal() : undefined
+    const direct = a ? peerInfo([vendor.netbird, vendor.tailscale], a)?.direct : undefined
+    const host = hostSamples ? pingStats(hostSamples) : undefined
+    const internet = pingStats(netSamples)
+    const verdict = a ? channelVerdict({ host, internet, wifi, signal, direct }) : unstable(internet) ? (wifi ? 'wifi' : 'line') : 'ok'
+    const kinds = [...new Set(n.links.map((l) => l.kind))] as VpnKind[]
+    const report: ChannelReport = {
+      ...(a ? { address: a } : {}),
+      ...(link ? { kind: link.kind } : {}),
+      ...(host ? { host } : {}),
+      ...(internet ? { internet } : {}),
+      wifi,
+      ...(signal !== undefined ? { signal } : {}),
+      ...(direct !== undefined ? { direct } : {}),
+      verdict,
+      alternatives: kinds.filter((k) => k !== link?.kind),
+      at: Date.now()
+    }
+    const fmt = (p?: { medianMs: number; p95Ms: number; maxMs: number; lost: number; sent: number; spikes: number }): string =>
+      p ? `med ${p.medianMs} p95 ${p.p95Ms} max ${p.maxMs} lost ${p.lost}/${p.sent} spikes ${p.spikes}` : '-'
+    log(`[channel] ${a ?? 'internet only'} via ${link?.kind ?? '-'}${direct === undefined ? '' : direct ? ' direct' : ' relayed'}: host ${fmt(host)}; internet ${fmt(internet)}; wifi ${wifi}${signal !== undefined ? ` ${signal}%` : ''} -> ${verdict}`)
     return report
   })
   handle(IPC.clientCancel, () => client.cancel())

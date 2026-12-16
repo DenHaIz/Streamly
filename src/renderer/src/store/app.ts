@@ -66,7 +66,7 @@ export const useApp = create<AppStore>((set, get) => ({
   direction: 1,
   history: [],
   settings: null,
-  net: { radmin: { installed: false, connected: false }, zerotier: { installed: false, connected: false }, links: [] },
+  net: { radmin: { installed: false, connected: false }, zerotier: { installed: false, connected: false }, netbird: { installed: false, connected: false }, tailscale: { installed: false, connected: false }, links: [] },
   appInfo: null,
   host: null,
   client: { phase: 'idle' },

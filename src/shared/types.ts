@@ -206,6 +206,7 @@ export interface Settings {
   /** Показывать редко нужные настройки. */
   showAdvanced: boolean
   hotkeys: HotkeySettings
+  net: NetSettings
 }
 
 /** Канал до хоста по прошлым подключениям. */
@@ -343,11 +344,32 @@ export const DEFAULT_SETTINGS: Omit<Settings, 'deviceId' | 'nickname' | 'languag
   netMemory: {},
   updates: { auto: true, skipped: '' },
   showAdvanced: false,
-  hotkeys: { ...DEFAULT_HOTKEYS }
+  hotkeys: { ...DEFAULT_HOTKEYS },
+  net: { prefer: 'auto', disabled: [], extraAdapters: [] }
 }
 
-/** Виртуальная сеть для игры: Radmin VPN (основная) или ZeroTier (запасная). */
-export type VpnKind = 'radmin' | 'zerotier'
+/**
+ * Виртуальная сеть для игры: Radmin VPN, ZeroTier, NetBird, Tailscale или другая, которую пользователь
+ * разрешил сам («Настройки → Сеть»: адаптер WireGuard, LanBro, Hamachi и т. п.).
+ */
+export type VpnKind = 'radmin' | 'zerotier' | 'netbird' | 'tailscale' | 'other'
+
+/** Сети, которые Streamly узнаёт сам (у «других» статуса нет — только адреса в links). */
+export const KNOWN_NETS = ['radmin', 'netbird', 'tailscale', 'zerotier'] as const
+export type KnownNet = (typeof KNOWN_NETS)[number]
+
+/** Порядок выбора сети по умолчанию, когда до хоста есть несколько путей. */
+export const DEFAULT_NET_ORDER: VpnKind[] = ['netbird', 'radmin', 'tailscale', 'zerotier', 'other']
+
+/** Настройки сетей. */
+export interface NetSettings {
+  /** Какую сеть предпочитать, когда до хоста есть несколько путей («auto» — DEFAULT_NET_ORDER). */
+  prefer: 'auto' | VpnKind
+  /** Сети, которые Streamly не использует (например, корпоративный NetBird). */
+  disabled: VpnKind[]
+  /** Имена других адаптеров (WireGuard, LanBro, Hamachi…), через которые разрешено играть. */
+  extraAdapters: string[]
+}
 
 export interface VpnStatus {
   /** Найден виртуальный адаптер этой сети. */
@@ -356,6 +378,8 @@ export interface VpnStatus {
   connected: boolean
   ip?: string
   adapterName?: string
+  /** Выключена в настройках: Streamly её не использует. */
+  disabled?: boolean
 }
 
 /** Адрес этого ПК в одной из сетей: ip/prefix — подсеть, из которой принимаем друзей. */
@@ -369,8 +393,53 @@ export interface VpnLink {
 export interface NetStatus {
   radmin: VpnStatus
   zerotier: VpnStatus
+  netbird: VpnStatus
+  tailscale: VpnStatus
   /** Все адреса в сетях для игры, Radmin первым. Пусто — играть не через что. */
   links: VpnLink[]
+  /** Другие виртуальные адаптеры с адресом, которые можно разрешить в настройках. */
+  candidates?: { name: string; description?: string; ip: string }[]
+}
+
+/** Участник сети NetBird или Tailscale по данным их программы. */
+export interface VpnPeer {
+  ip: string
+  name?: string
+  online: boolean
+  /** true — напрямую, false — через ретранслятор, undefined — неизвестно. */
+  direct?: boolean
+  latencyMs?: number
+}
+
+/** Замер одного направления в «Проверке канала». */
+export interface PingStats {
+  sent: number
+  lost: number
+  minMs: number
+  medianMs: number
+  p95Ms: number
+  maxMs: number
+  /** Ответы, задержка которых выше медианы больше чем на 100 мс. */
+  spikes: number
+}
+
+export type ChannelVerdict = 'ok' | 'wifi' | 'line' | 'route' | 'relay' | 'far' | 'host_down' | 'no_internet'
+
+/** Итог «Проверки канала» у подключающегося. */
+export interface ChannelReport {
+  address?: string
+  kind?: VpnKind
+  host?: PingStats
+  internet?: PingStats
+  wifi: boolean
+  /** Уровень сигнала Wi-Fi, %. */
+  signal?: number
+  /** Путь до хоста по данным NetBird/Tailscale: напрямую или через ретранслятор. */
+  direct?: boolean
+  verdict: ChannelVerdict
+  /** Другие сети, через которые виден этот хост (можно переключиться). */
+  alternatives: VpnKind[]
+  at: number
 }
 
 export type ErrorCode =
@@ -543,6 +612,12 @@ export interface ClientState {
   wifi?: boolean
   /** Похоже на подключение через ретранслятор Radmin. */
   relaySuspect?: boolean
+  /** Через какую сеть идёт подключение. */
+  via?: VpnKind
+  /** NetBird/Tailscale: до хоста напрямую (true) или через ретранслятор (false). */
+  viaDirect?: boolean
+  /** Во время игры пинг до хоста скачет: насколько и в чём, похоже, дело (line — линия игрока, route — путь через сеть). */
+  pingSpikes?: { maxMs: number; count: number; cause?: 'line' | 'route'; at: number }
   /** Просьба выдать ввод: ждём ответа хоста или хост отказал. */
   inputRequest?: 'pending' | 'denied'
   /** Хост временно забрал ввод у всех. */

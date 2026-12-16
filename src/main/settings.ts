@@ -77,10 +77,15 @@ function normalizeEncoder(c: Partial<EncoderCustom> | undefined): EncoderCustom 
 
 export { isAccelerator }
 
-function normalizeHotkeys(h: Partial<HotkeySettings> | undefined): HotkeySettings {
+function normalizeHotkeys(h: Partial<HotkeySettings> | undefined, v7 = false): HotkeySettings {
   const out = { ...DEFAULT_HOTKEYS }
   for (const k of Object.keys(DEFAULT_HOTKEYS) as (keyof HotkeySettings)[]) {
     if (isAccelerator(h?.[k])) out[k] = h![k]!
+  }
+  // Версия 7: меню игрока было на Alt+F2 — неудобно тянуться во время игры. Кто его не менял, получает
+  // Alt+Q (если Alt+Q не занят другим действием Streamly).
+  if (v7 && out.clientMenu === 'Alt+F2' && !(Object.keys(out) as (keyof HotkeySettings)[]).some((k) => out[k] === DEFAULT_HOTKEYS.clientMenu)) {
+    out.clientMenu = DEFAULT_HOTKEYS.clientMenu
   }
   // Одно сочетание на два действия не назначаем: повтор выключается.
   const seen = new Set<string>()
@@ -153,6 +158,8 @@ export function normalizeSettings(s: Settings): Settings {
   const lossAuto = v6 && (lossIn === 'normal' || lossIn === undefined) ? 'auto' : lossIn
   const presetAuto = v6 && (presetIn === 'latency' || presetIn === undefined) ? 'auto' : presetIn
   const priorityIn = v6 && (st?.priority === 'balanced' || st?.priority === undefined) ? 'auto' : st?.priority
+  // Версия 7: меню игрока по умолчанию переехало с Alt+F2 на Alt+Q (см. normalizeHotkeys).
+  const v7 = !(Number(s.schema) >= 8)
   const display = typeof s.host?.display === 'string' ? s.host.display : legacyVirtual ? 'virtual' : d.host.display
   return {
     schema: SETTINGS_SCHEMA,
@@ -210,7 +217,7 @@ export function normalizeSettings(s: Settings): Settings {
       skipped: typeof s.updates?.skipped === 'string' && /^[\w.+-]{0,32}$/.test(s.updates.skipped) ? s.updates.skipped : ''
     },
     showAdvanced: bool(s.showAdvanced, d.showAdvanced),
-    hotkeys: normalizeHotkeys(s.hotkeys),
+    hotkeys: normalizeHotkeys(s.hotkeys, v7),
     net: normalizeNet(s.net),
     recentHosts: Array.isArray(s.recentHosts)
       ? s.recentHosts

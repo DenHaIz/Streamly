@@ -447,7 +447,7 @@ function StreamTab() {
   )
 }
 
-/** Своё качество отдельных хостов (запоминается из меню Alt+F2). */
+/** Своё качество отдельных хостов (запоминается из меню Alt+Q). */
 function HostQualityList() {
   const { t } = useTranslation()
   const hq = useApp((x) => x.settings!.hostQuality)

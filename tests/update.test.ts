@@ -133,8 +133,21 @@ describe('0.5: hotkeys and logs', () => {
     expect(acceleratorFromEvent({ ...ev, code: 'KeyQ' })).toBe('Ctrl+Shift+Q')
     expect(acceleratorFromEvent({ ...ev, code: 'ShiftLeft' })).toBeNull()
     const n = normalizeSettings({ ...normalizeSettings({} as Settings), hotkeys: { clientMenu: 'F2', hostMenu: 'Ctrl+F9' } as never })
-    expect(n.hotkeys.clientMenu).toBe('Alt+F2')
+    expect(n.hotkeys.clientMenu).toBe('Alt+Q')
     expect(n.hotkeys.hostMenu).toBe('Ctrl+F9')
+  })
+
+  it('0.7: moves the player menu from the old Alt+F2 default to Alt+Q once', async () => {
+    const { comboOf } = await import('@shared/hotkeys')
+    expect(comboOf('Alt+Q')).toBe(`${0x51}:2`)
+    const old = (hotkeys: object) => normalizeSettings({ schema: 7, hotkeys } as never).hotkeys
+    expect(old({ clientMenu: 'Alt+F2' }).clientMenu).toBe('Alt+Q')
+    // Своё сочетание и Alt+Q, занятый другим действием, не трогаем.
+    expect(old({ clientMenu: 'Ctrl+F5' }).clientMenu).toBe('Ctrl+F5')
+    const taken = old({ clientMenu: 'Alt+F2', hostMenu: 'Alt+Q' })
+    expect([taken.clientMenu, taken.hostMenu]).toEqual(['Alt+F2', 'Alt+Q'])
+    // После переезда Alt+F2, выбранный снова, остаётся.
+    expect(normalizeSettings({ ...normalizeSettings({} as Settings), hotkeys: { clientMenu: 'Alt+F2' } as never }).hotkeys.clientMenu).toBe('Alt+F2')
   })
 
   it('keeps the log for 14 days and packs it into a zip', async () => {

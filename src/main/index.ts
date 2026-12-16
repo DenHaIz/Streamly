@@ -154,7 +154,7 @@ function showWindow(): void {
   win.focus()
 }
 
-/** Меню во время игры (Alt+F2): прозрачное окно поверх трансляции. */
+/** Меню во время игры (Alt+Q): прозрачное окно поверх трансляции. */
 let overlay: BrowserWindow | null = null
 /** Меню хоста поверх игры (Alt+F3). */
 let hostMenu: BrowserWindow | null = null
@@ -259,7 +259,7 @@ function createWindow(settings: Settings): void {
   })
   lockDown(win)
   loadRenderer(win)
-  // Окно действительно закрыто (не спрятано в трей): выходим. Скрытое меню Alt+F2 иначе держало бы
+  // Окно действительно закрыто (не спрятано в трей): выходим. Скрытое меню Alt+Q иначе держало бы
   // Streamly живым без окна — ни «Открыть», ни повторный запуск ничего бы не показали.
   win.on('closed', () => {
     win = null
@@ -528,7 +528,7 @@ void app.whenReady().then(() => {
     applyVolume()
     // Список геймпадов Moonlight собирает при запуске: проверяем, не остался ли какой-то без раскладки.
     setTimeout(() => void checkPads(), 4000)
-    // Меню создаём заранее, чтобы по Alt+F2 оно открывалось сразу.
+    // Меню создаём заранее, чтобы по Alt+Q оно открывалось сразу.
     overlay ??= createOverlay()
   })
 
@@ -574,7 +574,7 @@ void app.whenReady().then(() => {
     })
   }
 
-  // ---------- Меню во время игры (Alt+F2) ----------
+  // ---------- Меню во время игры (Alt+Q) ----------
   const overlayPayload = (open: boolean): BridgeEvents['overlay'] => ({ open, screens: screen.getAllDisplays().length })
   const showOverlay = async (): Promise<void> => {
     const pid = client.streamPid

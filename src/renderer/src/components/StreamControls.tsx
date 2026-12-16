@@ -13,7 +13,7 @@ import { ChannelCheckModal } from '@/components/ChannelCheck'
 
 /**
  * Управление трансляцией у игрока: громкость, Discord хоста, свой ввод, качество.
- * Используется в меню Alt+F2 и на экране «Идёт трансляция».
+ * Используется в меню Alt+Q и на экране «Идёт трансляция».
  */
 export function StreamControls() {
   return (

@@ -25,7 +25,7 @@ async function boot(): Promise<void> {
   // В обычном браузере (npm run dev:web) нет Electron: подключаем фейковый API.
   if (!window.streamly) await import('./dev/mockBridge')
   reportErrors()
-  // Окна поверх игры — то же приложение в прозрачном окне: меню игрока (Alt+F2), меню хоста и плашка запросов.
+  // Окна поверх игры — то же приложение в прозрачном окне: меню игрока (Alt+Q), меню хоста и плашка запросов.
   const views: Record<string, (() => ReactNode) | undefined> = {
     '#overlay': () => (
       <OverlayBoundary onFail={() => void api().overlay.close()}>

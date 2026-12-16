@@ -1293,7 +1293,7 @@ export class ClientController extends EventEmitter {
     if (this.admittedAt) this.sendPrefs()
   }
 
-  /** PID окна трансляции Moonlight (для громкости и меню Alt+F2). */
+  /** PID окна трансляции Moonlight (для громкости и меню Alt+Q). */
   get streamPid(): number | undefined {
     return this.streamProc?.child?.pid
   }

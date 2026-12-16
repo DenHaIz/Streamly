@@ -34,7 +34,7 @@ interface AppStore {
   host: HostState | null
   client: ClientState
   hosts: DiscoveredHost[]
-  /** Меню Alt+F2 (только в его окне). */
+  /** Меню Alt+Q (только в его окне). */
   overlay: { open: boolean; screens: number }
   /** Приглашение, которое предлагаем принять. */
   invite: Invite | null

@@ -118,7 +118,7 @@
     "pendingRestart": "Screen settings changed: they apply when all players leave.",
     "selfOffHint": "The player turned off their own {{what}}",
     "poorNetwork": "poor connection",
-    "poorNetworkHint": "The player's Moonlight is losing packets. Lowering the quality (in their Alt+F2 menu) or the bitrate cap helps.",
+    "poorNetworkHint": "The player's Moonlight is losing packets. Lowering the quality (in their Alt+Q menu) or the bitrate cap helps.",
     "muteChat": "no Discord",
     "muteChatHint": "The player asks to keep Discord out of the stream",
     "audioError": "Could not redirect the sound: {{error}}",

@@ -103,7 +103,7 @@ export function buildStreamArgs(host: string, s: StreamSettings, native?: { widt
   // HDR и 4:4:4 Moonlight включает, только если их поддерживают оба ПК («if supported»).
   args.push(s.hdr ? '--hdr' : '--no-hdr')
   args.push(s.yuv444 ? '--yuv444' : '--no-yuv444')
-  // Геймпад работает и когда окно трансляции не в фокусе: меню Alt+F2, второй монитор.
+  // Геймпад работает и когда окно трансляции не в фокусе: меню Alt+Q, второй монитор.
   args.push('--background-gamepad')
   // Рабочий стол общий для всех: уход одного игрока не должен закрывать его у остальных.
   // «Один геймпад»: все геймпады игрока управляют первым — против двойных устройств (Steam Input, DS4Windows).

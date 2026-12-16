@@ -52,7 +52,7 @@ export interface StreamSettings {
   padMappings: Record<string, string>
 }
 
-/** Качество для конкретного хоста (запоминается из меню Alt+F2). */
+/** Качество для конкретного хоста (запоминается из меню Alt+Q). */
 export type QualityProfile = Pick<StreamSettings, 'resolution' | 'fps' | 'bitrateKbps'>
 
 /** Устройство ввода этого ПК глазами Moonlight (SDL). */
@@ -226,9 +226,9 @@ export interface NetMemoryEntry {
   limited: boolean
 }
 
-/** Горячие клавиши (формат Electron: «Alt+F2», «Ctrl+Shift+F2»; пусто — выключена). */
+/** Горячие клавиши (формат Electron: «Alt+Q», «Ctrl+Shift+F2»; пусто — выключена). */
 export interface HotkeySettings {
-  /** Меню игрока (Alt+F2). */
+  /** Меню игрока (Alt+Q). */
   clientMenu: string
   /** Запасное сочетание меню игрока: когда Moonlight перехватывает Alt. */
   clientMenuAlt: string
@@ -247,7 +247,7 @@ export type HotkeyName = keyof HotkeySettings
 export type HotkeyStatus = 'ok' | 'taken' | 'off' | 'idle'
 
 export const DEFAULT_HOTKEYS: HotkeySettings = {
-  clientMenu: 'Alt+F2',
+  clientMenu: 'Alt+Q',
   clientMenuAlt: 'Ctrl+Shift+F2',
   hostMenu: 'Alt+F3',
   hostPause: 'Alt+F12',
@@ -283,7 +283,7 @@ export interface UpdateState {
 
 export type DeepPartial<T> = { [K in keyof T]?: T[K] extends object ? (T[K] extends unknown[] ? T[K] : DeepPartial<T[K]>) : T[K] }
 
-export const SETTINGS_SCHEMA = 7
+export const SETTINGS_SCHEMA = 8
 
 export const DEFAULT_SETTINGS: Omit<Settings, 'deviceId' | 'nickname' | 'language'> = {
   schema: SETTINGS_SCHEMA,
@@ -296,7 +296,7 @@ export const DEFAULT_SETTINGS: Omit<Settings, 'deviceId' | 'nickname' | 'languag
     fps: 60,
     bitrateKbps: 0,
     codec: 'auto',
-    // «Без рамки» вместо эксклюзивного полного экрана: меню Alt+F2 и второй монитор работают без мигания.
+    // «Без рамки» вместо эксклюзивного полного экрана: меню Alt+Q и второй монитор работают без мигания.
     displayMode: 'borderless',
     vsync: false,
     framePacing: false,
@@ -515,7 +515,7 @@ export interface PlayerView {
   since: number
   /** Задержка до игрока по сети (мс), измеряется по сигнальному соединению. */
   rttMs?: number
-  /** Что игрок выключил себе сам (из меню Alt+F2). */
+  /** Что игрок выключил себе сам (из меню Alt+Q). */
   selfOff: InputPerms
   /** Игрок просит убрать Discord из трансляции. */
   muteChat: boolean

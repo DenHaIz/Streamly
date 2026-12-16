@@ -11,8 +11,8 @@ import { StreamControls, StreamStats } from '@/components/StreamControls'
 import { RttBadge } from '@/screens/Host'
 
 /**
- * Меню во время игры (Alt+F2): прозрачное окно поверх трансляции на том же мониторе.
- * Esc, Alt+F2 или клик мимо панели — вернуться в игру.
+ * Меню во время игры (Alt+Q): прозрачное окно поверх трансляции на том же мониторе.
+ * Esc, Alt+Q или клик мимо панели — вернуться в игру.
  */
 export function Overlay() {
   useResolvedTheme()

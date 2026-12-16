@@ -29,7 +29,7 @@ export interface BridgeEvents {
   hostState: HostState
   clientState: ClientState
   hosts: DiscoveredHost[]
-  /** Меню Alt+F2 открыто (screens — сколько мониторов у этого ПК). */
+  /** Меню Alt+Q открыто (screens — сколько мониторов у этого ПК). */
   overlay: { open: boolean; screens: number }
   /** Открыта ссылка-приглашение (или найдена в буфере обмена). */
   invite: Invite
@@ -163,7 +163,7 @@ export interface StreamlyBridge {
     close(): Promise<void>
   }
 
-  /** Меню во время игры (Alt+F2). */
+  /** Меню во время игры (Alt+Q). */
   overlay: {
     /** Закрыть меню и вернуться в игру. */
     close(): Promise<void>

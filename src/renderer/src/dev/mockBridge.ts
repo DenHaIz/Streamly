@@ -66,7 +66,7 @@ let update: UpdateState = {
   current: '0.4.0',
   version: updParam ? '0.5.0' : undefined,
   notes: updParam
-    ? 'Что нового\n• Автообновление через GitHub\n• Звук и мигание значка при запросе на подключение\n• Переподключение геймпада в меню Alt+F2'
+    ? 'Что нового\n• Автообновление через GitHub\n• Звук и мигание значка при запросе на подключение\n• Переподключение геймпада в меню Alt+Q'
     : undefined,
   checkedAt: Date.now() - 3600e3
 }
@@ -75,7 +75,7 @@ const setUpdate = (patch: Partial<UpdateState>): void => {
   emit('update', update)
 }
 
-// ?stream=1 — сразу «идёт трансляция» (и меню Alt+F2 по адресу #overlay).
+// ?stream=1 — сразу «идёт трансляция» (и меню Alt+Q по адресу #overlay).
 const streamingDemo: ClientState = {
   phase: 'streaming',
   host: { address: '26.51.7.12', name: 'Дима' },
@@ -453,7 +453,7 @@ const bridge: StreamlyBridge = {
 
 window.streamly = bridge
 
-// В браузере меню Alt+F2 открыто сразу.
+// В браузере меню Alt+Q открыто сразу.
 if (location.hash === '#overlay') setTimeout(() => emit('overlay', { open: true, screens: 2 }), 50)
 
 // Окна хоста поверх игры: хост сразу запущен (запросы появятся сами), меню открыто.

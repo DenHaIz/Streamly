@@ -126,6 +126,9 @@ export interface ProbeOutcome {
   /** Потери на первой (медленной) ступени, %: постоянные потери сети. */
   baseLossPct: number
   steps: StepResult[]
+  /** Первая ступень не прошла, и замер повторили (firstKbps — оценка первой попытки). */
+  retried?: boolean
+  firstKbps?: number
 }
 
 /**

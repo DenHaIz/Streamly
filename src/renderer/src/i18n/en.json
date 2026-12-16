@@ -970,6 +970,10 @@
     "fixed": "Fixed. If spikes remain, reconnect to Wi-Fi.",
     "fixFailed": "Failed: Windows did not allow changing the power plan.",
     "findings": {
+      "homeJitter": {
+        "title": "Ping to the router jumps up to {{value}} ms",
+        "text": "The host is fine right now, but spikes inside your home network cause stutter in games. Usually it is Wi-Fi: move closer to the router, use 5 GHz or plug in a cable."
+      },
       "dpi": {
         "title": "Traffic interception: {{value}}",
         "text": "Censorship bypass tools route traffic through themselves. Usually harmless for games; if ping spikes, turn them off while playing."

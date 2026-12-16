@@ -339,6 +339,8 @@ const bridge: StreamlyBridge = {
       await wait(long ? 4000 : 2500)
       const spiky = address?.endsWith('.99')
       const home = address?.endsWith('.98')
+      // .97 — в целом «в порядке», но до роутера по Wi-Fi бывают скачки.
+      const jitter = address?.endsWith('.97')
       return {
         address,
         kind: address ? 'radmin' : undefined,
@@ -350,6 +352,7 @@ const bridge: StreamlyBridge = {
         verdict: !address ? 'ok' : spiky ? 'route' : home ? 'wifi' : 'ok',
         alternatives: spiky ? ['netbird'] : [],
         findings: [
+          ...(jitter ? [{ id: 'homeJitter' as const, value: '148' }] : []),
           { id: 'dpi', value: 'winws2, WinDivert' },
           ...(home ? [{ id: 'wifiPower' as const, value: '3', fix: 'wifiPower' as const }] : []),
           ...(long && home ? [{ id: 'wifiScan' as const, value: '60' }] : [])

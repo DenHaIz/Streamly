@@ -438,7 +438,7 @@ export type ChannelVerdict = 'ok' | 'wifi' | 'home' | 'line' | 'route' | 'relay'
 
 /** Что ещё нашлось на ПК при «Проверке канала» (подробности — channel.findings.<id>). */
 export interface ChannelFinding {
-  id: 'dpi' | 'booster' | 'vpnDefault' | 'wifiPower' | 'eee' | 'drops' | 'wifiScan'
+  id: 'dpi' | 'booster' | 'vpnDefault' | 'wifiPower' | 'eee' | 'drops' | 'wifiScan' | 'homeJitter'
   value?: string
   /** Можно исправить из окна проверки. */
   fix?: 'wifiPower'

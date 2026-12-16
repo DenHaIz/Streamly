@@ -781,6 +781,27 @@ describe('host ↔ client flow', () => {
     expect(settings.get().netMemory['127.0.0.1']).toMatchObject({ kbps: 14000, limited: true })
   }, 15000)
 
+  it('lowers the quality when short poor spells add up (Wi-Fi), not only after one long spell', async () => {
+    const { host, makeClient } = setup()
+    cleanups.push(() => host.stop())
+    await host.start()
+    const { client, settings, moonlight } = makeClient('Вася', { extra: { autoLowerAfterMs: 1500 } })
+    settings.update({ stream: { autoQuality: true } })
+    cleanups.push(() => client.cancel())
+    await joined(host, client)
+    const before = moonlight.lastStream?.bitrateKbps ?? 0
+    // Три эпизода по 0,7 с: ни один не дотягивает до 1,5 с подряд, в сумме — 2,1 с.
+    for (let i = 0; i < 3; i++) {
+      moonlight.say('00:01:02 - SDL Info (0): Connection status update: 1')
+      await new Promise((r) => setTimeout(r, 700))
+      moonlight.say('00:01:03 - SDL Info (0): Connection status update: 0')
+      await new Promise((r) => setTimeout(r, 300))
+    }
+    await waitFor(() => moonlight.streams === 2 && client.getState().phase === 'streaming' && !client.getState().restarting, 5000)
+    expect(moonlight.lastStream?.bitrateKbps).toBeLessThan(before)
+    expect(client.getState().autoLowered).toBe(true)
+  }, 20000)
+
   it('picks HEVC or AV1 when both graphics cards can do it', async () => {
     const { host, makeClient } = setup()
     cleanups.push(() => host.stop())

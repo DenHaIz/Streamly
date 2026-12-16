@@ -114,6 +114,21 @@ const RECONNECT_WINDOW_MS = 180_000
 /** Насколько битрейт может быть выше нового потолка хоста, прежде чем ради него перезапускать трансляцию. */
 const CAP_SLACK = 1.4
 
+/** Окно, в котором суммируется плохая связь у Moonlight (см. poorMsWithin). */
+export const POOR_WINDOW_MS = 60_000
+
+/**
+ * Сколько миллисекунд из последних windowMs Moonlight сообщал о плохой связи. На Wi-Fi потери идут короткими
+ * частыми эпизодами («poor» — «okay» через несколько секунд): ни один не длится 8–20 с подряд, а кадров
+ * теряется 10% и больше. Поэтому снижаем по сумме за минуту, а не только по одному долгому эпизоду.
+ */
+export function poorMsWithin(spans: { from: number; to?: number }[], now: number, windowMs = POOR_WINDOW_MS): number {
+  const start = now - windowMs
+  let sum = 0
+  for (const sp of spans) sum += Math.max(0, Math.min(sp.to ?? now, now) - Math.max(sp.from, start))
+  return sum
+}
+
 /** Разброс задержки: среднее отклонение соседних замеров. */
 export function jitter(samples: number[]): number | undefined {
   if (samples.length < 3) return undefined
@@ -168,6 +183,8 @@ export class ClientController extends EventEmitter {
   private measured = false
   private autoLowerTimer: NodeJS.Timeout | null = null
   private lastAutoLower = 0
+  /** Эпизоды плохой связи у Moonlight за последние минуты (для снижения по сумме). */
+  private poorSpans: { from: number; to?: number }[] = []
   /** Автопереподключения после обрыва за последние минуты. */
   private reconnects: number[] = []
   private speed: { bytes: number; first: number; last: number; firstBytes: number; sentAt: number; done?: (mbps?: number) => void } | null = null
@@ -912,6 +929,10 @@ export class ClientController extends EventEmitter {
       this.set({ poorNetwork: v })
       this.send({ t: 'netStatus', poor: v })
     }
+    const now = Date.now()
+    const open = this.poorSpans.length && this.poorSpans[this.poorSpans.length - 1].to === undefined
+    if (poor && !open) this.poorSpans = [...this.poorSpans.filter((sp) => (sp.to ?? now) > now - 2 * POOR_WINDOW_MS), { from: now }]
+    else if (!poor && open) this.poorSpans[this.poorSpans.length - 1].to = now
     if (poor) {
       this.scheduleAutoLower()
       if (this.autoRaiseTimer) clearTimeout(this.autoRaiseTimer)
@@ -954,6 +975,8 @@ export class ClientController extends EventEmitter {
     if (!this.measuredAuto) this.measuredAuto = cur
     this.auto = next
     this.lastAutoLower = Date.now()
+    // Потери на прежнем битрейте к новому отношения не имеют.
+    this.poorSpans = []
     this.log(`auto quality (${reason}): lowering to ${next.resolution} ${next.fps}fps ${next.bitrateKbps}kbps`)
     if (remember && this.launchAddress) this.d.settings.rememberNet(this.launchAddress, { kbps: next.bitrateKbps, at: Date.now(), limited: true })
     this.cleanSince = 0
@@ -1020,7 +1043,8 @@ export class ClientController extends EventEmitter {
       this.send({ t: 'probeResult', capacityKbps: udp.capacityKbps, saturated: udp.saturated })
       this.set({ probe: { kind: 'udp', saturated: udp.saturated, baseLossPct: udp.baseLossPct } })
       const steps = udp.steps.map((x) => `${Math.round(x.rateKbps / 100) / 10}:${Math.round(x.loss * 100)}%/${x.queueMs}ms`).join(' ')
-      this.log(`udp probe: ${speedMbps.toFixed(1)} Mbit/s${udp.saturated ? '' : ' or more'} (base loss ${udp.baseLossPct}%; ${steps}) -> ${probeKbps} kbps`)
+      const retry = udp.retried ? `; retried, first try ${Math.round((udp.firstKbps ?? 0) / 100) / 10} Mbit/s` : ''
+      this.log(`udp probe: ${speedMbps.toFixed(1)} Mbit/s${udp.saturated ? '' : ' or more'} (base loss ${udp.baseLossPct}%; ${steps}${retry}) -> ${probeKbps} kbps`)
     } else {
       const mbps = await this.measureTcp(attempt)
       if (attempt !== this.attempt) return
@@ -1134,6 +1158,7 @@ export class ClientController extends EventEmitter {
       }
       if (playing) this.checkSpikes(attempt, now)
       if (!playing) return
+      this.checkPoorShare()
       if (congested) {
         if (this.autoRaiseTimer) clearTimeout(this.autoRaiseTimer)
         this.autoRaiseTimer = null
@@ -1146,6 +1171,23 @@ export class ClientController extends EventEmitter {
   }
 
   private spikeCheckAt = 0
+
+  /**
+   * Moonlight теряет кадры короткими эпизодами, но часто: за последнюю минуту плохой связи в сумме не меньше,
+   * чем режим ждёт подряд (8–20 с), — снижаем качество на ступень (не чаще раза в минуту).
+   */
+  private checkPoorShare(): void {
+    if (!this.poorSpans.length) return
+    if (!this.d.settings.get().stream.autoQuality) return
+    const now = Date.now()
+    if (now - this.lastAutoLower < 60_000) return
+    const need = this.d.autoLowerAfterMs ?? this.tuning().lowerAfterMs
+    const poorMs = poorMsWithin(this.poorSpans, now)
+    if (poorMs < need) return
+    if (this.autoLowerTimer) clearTimeout(this.autoLowerTimer)
+    this.autoLowerTimer = null
+    this.lowerQuality(`repeated poor connection, ${Math.round(poorMs / 1000)} s in a minute`, this.tuning().lowerFactor, true)
+  }
 
   /**
    * Пинг до хоста скачет (несколько всплесков за минуту): говорим игроку и выясняем причину —
@@ -1352,6 +1394,7 @@ export class ClientController extends EventEmitter {
     this.poorTimer = null
     if (this.autoLowerTimer) clearTimeout(this.autoLowerTimer)
     this.autoLowerTimer = null
+    this.poorSpans = []
     if (this.autoRaiseTimer) clearTimeout(this.autoRaiseTimer)
     this.autoRaiseTimer = null
     if (this.hungTimer) clearInterval(this.hungTimer)

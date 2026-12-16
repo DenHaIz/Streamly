@@ -1288,6 +1288,9 @@ void app.whenReady().then(() => {
           : 'ok'
     const scanPeriodSec = wifi && long === true ? wifiScanPeriod(gw.samples.length ? gw.samples : (hostSamples ?? netSamples), intervalMs) : undefined
     const findings = netFindings(info, { scanPeriodSec })
+    // До роутера скакало, но до хоста и интернета за эти 20 с терпимо: вывод «в порядке», а в игре такие скачки
+    // дадут рывки. Подсказываем отдельно (на ноутбуке в офисном Wi-Fi: медиана 1 мс, но до 148 мс).
+    if (homeBad && gateway && verdict !== 'wifi' && verdict !== 'home') findings.unshift({ id: 'homeJitter', value: String(gateway.maxMs) })
     const kinds = [...new Set(n.links.map((l) => l.kind))] as VpnKind[]
     const report: ChannelReport = {
       ...(a ? { address: a } : {}),

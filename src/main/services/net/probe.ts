@@ -297,18 +297,38 @@ export type AskStep = (id: number, kbps: number, ms: number) => Promise<{ sent: 
  * Замер канала ступенями: от 6 Мбит/с, пока ступень проходит (почти без потерь и без роста очереди)
  * и пока не набрана цель. Возвращает null, если не пришло ни одного пакета (UDP не проходит).
  */
-export async function measureChannel(pc: ProbeClient, ask: AskStep, targetKbps: number, cancelled: () => boolean): Promise<ProbeOutcome | null> {
+export async function measureChannel(
+  pc: ProbeClient,
+  ask: AskStep,
+  targetKbps: number,
+  cancelled: () => boolean,
+  retryPauseMs = 1000
+): Promise<ProbeOutcome | null> {
+  const first = await runSteps(pc, ask, probeRates(targetKbps), 0, cancelled)
+  // Не прошла даже первая, самая медленная ступень: на домашнем канале это почти всегда мгновение, а не канал —
+  // NetBird или Tailscale как раз переходят с ретранслятора на прямой путь, Wi-Fi ищет сети, у хоста всплеск.
+  // По такому замеру вся игра шла бы на минимуме (подъём качества не выше замера), поэтому пробуем ещё раз
+  // (у хоста на это хватает ступеней: первый замер потратил одну) и берём лучший результат.
+  if (!first || first.saturated === false || first.steps.length !== 1 || cancelled()) return first
+  await sleep(retryPauseMs)
+  if (cancelled()) return first
+  const second = await runSteps(pc, ask, probeRates(targetKbps).slice(0, PROBE_MAX_STEPS - 1), 16, cancelled)
+  const best = second && second.capacityKbps > first.capacityKbps ? second : first
+  return { ...best, retried: true, firstKbps: first.capacityKbps }
+}
+
+async function runSteps(pc: ProbeClient, ask: AskStep, rates: number[], firstId: number, cancelled: () => boolean): Promise<ProbeOutcome | null> {
   const results: StepResult[] = []
   let base: number | undefined
-  const rates = probeRates(targetKbps)
   for (let i = 0; i < rates.length; i++) {
     if (cancelled()) return null
-    pc.expect(i)
-    const r = await ask(i, rates[i], PROBE_STEP_MS)
+    const id = firstId + i
+    pc.expect(id)
+    const r = await ask(id, rates[i], PROBE_STEP_MS)
     if (!r || cancelled()) break
     // Опоздавшие пакеты ступени (очередь в сети).
     await sleep(200)
-    const samples = pc.samples(i)
+    const samples = pc.samples(id)
     // Основа очереди — первая (медленная) ступень.
     if (base === undefined) base = medianDelay(samples)
     const res = analyzeStep(r.kbps, r.sent, samples, base ?? 0, PROBE_STEP_MS)

@@ -146,6 +146,49 @@ describe('UDP channel probe', () => {
   }, 15000)
 })
 
+describe('probe retry', () => {
+  /** Замер через фейковый канал: steps[id] — какой канал видит ступень с этим номером. */
+  async function measure(capFor: (id: number) => number) {
+    const store = new Map<number, ProbeSample[]>()
+    const asked: number[] = []
+    const pc = { expect: (id: number) => store.set(id, []), samples: (id: number) => store.get(id) ?? [] } as unknown as ProbeClient
+    const out = await measureChannel(
+      pc,
+      async (id, kbps) => {
+        asked.push(id)
+        const b = bottleneck(kbps, capFor(id), { bufferMs: 60 })
+        store.set(id, b.samples)
+        return { sent: b.sent, kbps }
+      },
+      probeTarget(20000, 20),
+      () => false,
+      0
+    )
+    return { out: out!, asked }
+  }
+
+  it('measures again when even the first step fails (relay → direct switch), keeps the better result', async () => {
+    // Первая попытка — ретранслятор на 2 Мбит/с, вторая — прямой путь на 30 Мбит/с.
+    const { out, asked } = await measure((id) => (id < 16 ? 2000 : 30000))
+    expect(out.retried).toBe(true)
+    expect(out.firstKbps).toBeLessThan(2500)
+    expect(out.capacityKbps).toBeGreaterThan(15000)
+    expect(asked[0]).toBe(0)
+    expect(asked[1]).toBe(16)
+    // У хоста 10 ступеней на замер: первая попытка потратила одну.
+    expect(asked.length).toBeLessThanOrEqual(10)
+  })
+
+  it('keeps the first result if the channel really is that slow, and does not retry a normal probe', async () => {
+    const slow = await measure(() => 2000)
+    expect(slow.out.retried).toBe(true)
+    expect(slow.out.capacityKbps).toBeLessThan(2500)
+    const normal = await measure(() => 12000)
+    expect(normal.out.retried).toBeUndefined()
+    expect(normal.asked.every((id) => id < 16)).toBe(true)
+  })
+})
+
 describe('congestion watch', () => {
   it('flags a queue that holds for 3 seconds, not a single spike', () => {
     const w = new CongestionWatch()

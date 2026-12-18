@@ -29,8 +29,8 @@ export interface BridgeEvents {
   hostState: HostState
   clientState: ClientState
   hosts: DiscoveredHost[]
-  /** Меню Alt+Q открыто (screens — сколько мониторов у этого ПК). */
-  overlay: { open: boolean; screens: number }
+  /** Меню Alt+Q: открыто ли, мониторы этого ПК, где сейчас трансляция и какой у неё вид окна. */
+  overlay: OverlayInfo
   /** Открыта ссылка-приглашение (или найдена в буфере обмена). */
   invite: Invite
   update: UpdateState
@@ -44,6 +44,29 @@ export interface BridgeEvents {
   hostMenu: { open: boolean }
   /** В начале игры: геймпады, которых Moonlight не видит (нет раскладки) — их можно настроить. */
   padsWarning: { names: string[] }
+}
+
+/** Монитор этого ПК для схемы в меню Alt+Q (в пикселях Windows, как в «Параметры → Дисплей»). */
+export interface OverlayScreen {
+  id: string
+  x: number
+  y: number
+  width: number
+  height: number
+  primary: boolean
+}
+
+export type StreamWindowMode = 'fullscreen' | 'borderless' | 'windowed'
+
+export interface OverlayInfo {
+  open: boolean
+  screens: OverlayScreen[]
+  /** Монитор, на котором окно трансляции. */
+  streamScreen?: string
+  /** Вид окна трансляции сейчас (полный экран, без рамки, в окне). */
+  windowMode?: StreamWindowMode
+  /** Идёт перенос на другой монитор или смена вида окна. */
+  busy?: 'move' | 'mode'
 }
 
 export type NavTarget = 'home' | 'host' | 'connect' | 'settings' | 'about'
@@ -171,6 +194,12 @@ export interface StreamlyBridge {
     toOtherScreen(): Promise<boolean>
     /** Включить или выключить подробную статистику Moonlight поверх трансляции. */
     toggleStats(): Promise<boolean>
+    /** Перенести трансляцию на монитор (и запомнить его для следующих игр). */
+    moveTo(screenId: string): Promise<boolean>
+    /** Вид окна трансляции: в окне и обратно — сразу, полный экран ↔ без рамки — перезапуском. */
+    setWindowMode(mode: StreamWindowMode): Promise<boolean>
+    /** Показать главное окно Streamly (трансляция идёт дальше). */
+    openApp(): Promise<void>
   }
 
   on<E extends BridgeEvent>(event: E, cb: (payload: BridgeEvents[E]) => void): () => void
@@ -240,7 +269,10 @@ export const IPC = {
   padsClose: 'pads:close',
   overlayToggleStats: 'overlay:toggleStats',
   overlayClose: 'overlay:close',
-  overlayOtherScreen: 'overlay:otherScreen'
+  overlayOtherScreen: 'overlay:otherScreen',
+  overlayMoveTo: 'overlay:moveTo',
+  overlayWindowMode: 'overlay:windowMode',
+  overlayOpenApp: 'overlay:openApp'
 } as const
 
 export const EVENT_CHANNEL = 'streamly:event'

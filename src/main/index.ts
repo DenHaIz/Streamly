@@ -21,15 +21,15 @@ import { autoUpdater } from 'electron-updater'
 import { existsSync, readFileSync } from 'node:fs'
 import { constants as osConstants, cpus, setPriority, totalmem } from 'node:os'
 import { join } from 'node:path'
-import { EVENT_CHANNEL, IPC, type BridgeEvent, type BridgeEvents, type JoinDecision, type NavTarget } from '@shared/ipc'
+import { EVENT_CHANNEL, IPC, type BridgeEvent, type BridgeEvents, type JoinDecision, type NavTarget, type OverlayInfo, type OverlayScreen, type StreamWindowMode } from '@shared/ipc'
 import { inviteMessage, inviteParams } from '@shared/invite'
 import type { InputPerms } from '@shared/perms'
-import type { ChannelReport, ClientState, DeepPartial, HostDisplay, HostState, HotkeyName, HotkeyStatus, Invite, NetSettings, NetStatus, PadDeviceView, Settings, VpnKind } from '@shared/types'
+import type { ChannelReport, ClientState, DeepPartial, DisplayMode, HostDisplay, HostState, HotkeyName, HotkeyStatus, Invite, NetSettings, NetStatus, PadDeviceView, Settings, VpnKind } from '@shared/types'
 import { comboOf } from '@shared/hotkeys'
 import { parseInviteLink } from '@shared/protocol'
 import { SecretsService, SettingsService } from './settings'
 import { JsonFile, type Cipher } from './store'
-import { Helper, internetAdapter } from './services/helper/helper'
+import { Helper, internetAdapter, type Rect, type WindowInfo } from './services/helper/helper'
 import { ApolloApi } from './services/apollo/api'
 import { ApolloInstaller } from './services/apollo/installer'
 import { HostController } from './services/host/controller'
@@ -156,6 +156,16 @@ function showWindow(): void {
 
 /** Меню во время игры (Alt+Q): прозрачное окно поверх трансляции. */
 let overlay: BrowserWindow | null = null
+/** Окно трансляции: где оно и в каком виде (по последнему опросу помощника). */
+let windowInfo: WindowInfo | null = null
+/** С каким видом окна запущен Moonlight. */
+let launchedMode: DisplayMode = 'borderless'
+/** Меню переносит трансляцию или меняет вид окна. */
+let overlayBusy: OverlayInfo['busy']
+/** Окно трансляции, которое уже открыто на выбранном мониторе. */
+let placedPid: number | undefined
+/** Меню закрывают (Alt+F4 без помощника): спрятать его, как по Esc. */
+let onOverlayClose: (() => void) | null = null
 /** Меню хоста поверх игры (Alt+F3). */
 let hostMenu: BrowserWindow | null = null
 /** Плашка с запросами поверх игры: не забирает фокус у игры. */
@@ -293,6 +303,13 @@ function createOverlay(): BrowserWindow {
   o.setAlwaysOnTop(true, 'screen-saver')
   lockDown(o)
   loadRenderer(o, 'overlay')
+  // Alt+F4 в меню без помощника (он сам отключает от трансляции): меню прячется, а не закрывается насовсем.
+  o.on('close', (e) => {
+    if (quitting) return
+    e.preventDefault()
+    if (onOverlayClose) onOverlayClose()
+    else o.hide()
+  })
   o.on('closed', () => (overlay = null))
   return o
 }
@@ -537,6 +554,12 @@ void app.whenReady().then(() => {
     setTimeout(() => void checkPads(), 4000)
     // Меню создаём заранее, чтобы по Alt+Q оно открывалось сразу.
     overlay ??= createOverlay()
+    // С каким видом окна запущен Moonlight: сочетание Ctrl+Alt+Shift+X переключает между окном и им.
+    launchedMode = settings.get().stream.displayMode
+    windowInfo = null
+    placedPid = undefined
+    syncHotkeys()
+    pushOverlay()
   })
 
   // ---------- Окна поверх игры ----------
@@ -571,6 +594,8 @@ void app.whenReady().then(() => {
     let retried = false
     w.removeAllListeners('blur')
     w.on('blur', () => {
+      // Меню само переносит трансляцию или меняет вид окна: фокус на время уходит Moonlight.
+      if (w === overlay && overlayBusy) return
       if (!retried && Date.now() - shownAt < 1000) {
         retried = true
         raise(w, true)
@@ -582,25 +607,142 @@ void app.whenReady().then(() => {
   }
 
   // ---------- Меню во время игры (Alt+Q) ----------
-  const overlayPayload = (open: boolean): BridgeEvents['overlay'] => ({ open, screens: screen.getAllDisplays().length })
+  /** Мониторы этого ПК в пикселях Windows — в тех же координатах, что окна у помощника. */
+  const physScreens = (): OverlayScreen[] => {
+    const primary = screen.getPrimaryDisplay().id
+    return screen.getAllDisplays().map((d) => {
+      const r = screen.dipToScreenRect(null, d.bounds)
+      return { id: String(d.id), x: r.x, y: r.y, width: r.width, height: r.height, primary: d.id === primary }
+    })
+  }
+  /** Монитор, на котором окно (по середине окна; свёрнутое окно — нигде). */
+  const screenOf = (w: (Rect & { iconic?: boolean }) | null | undefined): string | undefined => {
+    if (!w || w.iconic || w.width <= 0) return undefined
+    const cx = w.x + w.width / 2
+    const cy = w.y + w.height / 2
+    return physScreens().find((s) => cx >= s.x && cx < s.x + s.width && cy >= s.y && cy < s.y + s.height)?.id
+  }
+  const modeOf = (w: WindowInfo | null): StreamWindowMode | undefined => (!w || w.iconic ? undefined : w.full ? (launchedMode === 'fullscreen' ? 'fullscreen' : 'borderless') : 'windowed')
+  const overlayPayload = (open: boolean): OverlayInfo => ({ open, screens: physScreens(), streamScreen: screenOf(windowInfo), windowMode: modeOf(windowInfo), busy: overlayBusy })
+  const pushOverlay = (): void => {
+    const o = overlay
+    if (o && !o.isDestroyed() && o.isVisible()) o.webContents.send(EVENT_CHANNEL, 'overlay', overlayPayload(true))
+  }
+  /** Помощник может быть занят (WMI, звук): меню не должно ждать дольше полсекунды. */
+  const quickInfo = async (pid: number): Promise<WindowInfo | null> =>
+    helper.available ? Promise.race([helper.windowInfo(pid).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 500))]) : null
+  /** Меню — на мониторе окна трансляции. Между мониторами с разным масштабом Electron с первого раза ставит неточно. */
+  const placeOverlay = (o: BrowserWindow): void => {
+    const bounds =
+      windowInfo && !windowInfo.iconic && windowInfo.width > 0
+        ? screen.getDisplayMatching(screen.screenToDipRect(null, windowInfo)).bounds
+        : screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).bounds
+    o.setBounds(bounds)
+    if (JSON.stringify(o.getBounds()) !== JSON.stringify(bounds)) o.setBounds(bounds)
+  }
   const showOverlay = async (): Promise<void> => {
     const pid = client.streamPid
     if (!pid) return
-    // Меню открывается на том мониторе, где окно трансляции.
-    let bounds = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).bounds
-    // Помощник может быть занят (WMI, звук): меню не должно ждать дольше полсекунды.
-    const rect = helper.available
-      ? await Promise.race([helper.windowRect(pid).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 500))])
-      : null
-    if (rect && rect.width > 0) bounds = screen.getDisplayMatching(screen.screenToDipRect(null, rect)).bounds
+    windowInfo = await quickInfo(pid)
     overlay ??= createOverlay()
     const o = overlay
-    o.setBounds(bounds)
+    placeOverlay(o)
     o.show()
     raise(o, true)
     o.webContents.send(EVENT_CHANNEL, 'overlay', overlayPayload(true))
     // Ушли в другое окно (Alt+Tab, клик на другом мониторе): меню закрывается само.
     closeOnBlur(o, () => hideOverlay(false))
+  }
+  /** После переноса или смены вида окна: меню снова активно и на мониторе трансляции. */
+  const reraiseOverlay = (): void => {
+    const o = overlay
+    if (!o || o.isDestroyed() || !o.isVisible()) return
+    placeOverlay(o)
+    raise(o, true)
+    closeOnBlur(o, () => hideOverlay(false))
+    pushOverlay()
+  }
+  /** Перенос и смена вида окна по очереди: второе нажатие, пока идёт первое, ничего не делает. */
+  const busyRun = async (kind: NonNullable<OverlayInfo['busy']>, job: () => Promise<boolean>): Promise<boolean> => {
+    if (overlayBusy) return false
+    overlayBusy = kind
+    pushOverlay()
+    try {
+      return await job()
+    } catch (e) {
+      log(`[overlay] ${kind} failed`, e instanceof Error ? e.message : e)
+      return false
+    } finally {
+      overlayBusy = undefined
+      reraiseOverlay()
+    }
+  }
+  const moveStream = (id: string): Promise<boolean> =>
+    busyRun('move', async () => {
+      const pid = client.streamPid
+      const target = physScreens().find((s) => s.id === id)
+      if (!pid || !target || !helper.available) return false
+      const info = await helper.moveToScreen(pid, target)
+      if (info) windowInfo = info
+      const ok = screenOf(info) === target.id
+      log(`[overlay] stream to screen ${target.width}x${target.height} at ${target.x},${target.y}: ${ok ? 'moved' : 'not moved'}`)
+      // Выбор запоминаем: следующая игра откроется на этом мониторе.
+      if (ok) settings.update({ stream: { streamScreen: target.id } })
+      return ok
+    })
+  /**
+   * Вид окна. Moonlight переключает сочетанием только окно ↔ тот полный экран, с которым запущен
+   * (эксклюзивный или «без рамки»): это сразу. Другой полный экран — перезапуском трансляции (2–3 секунды).
+   */
+  const setStreamMode = (mode: StreamWindowMode): Promise<boolean> =>
+    busyRun('mode', async () => {
+      const pid = client.streamPid
+      if (!pid) return false
+      const remember = (): void => void settings.update({ stream: { displayMode: mode } })
+      if (helper.available) windowInfo = await helper.windowInfo(pid).catch(() => windowInfo)
+      if (modeOf(windowInfo) === mode) {
+        remember()
+        return true
+      }
+      const full: StreamWindowMode = launchedMode === 'fullscreen' ? 'fullscreen' : 'borderless'
+      if (helper.available && windowInfo && (mode === 'windowed' || mode === full)) {
+        const info = await helper.setFullscreen(pid, mode !== 'windowed')
+        if (info) windowInfo = info
+        const ok = modeOf(windowInfo) === mode
+        log(`[overlay] window mode ${mode}: ${ok ? 'ok' : 'not changed'}`)
+        if (ok) remember()
+        return ok
+      }
+      log(`[overlay] window mode ${mode}: restarting the stream`)
+      remember()
+      return client.restartStream()
+    })
+  /** Монитор, выбранный в меню, — для каждого нового окна трансляции (Moonlight открывает его на своём). */
+  const placeStream = async (pid: number): Promise<void> => {
+    if (placedPid === pid) return
+    placedPid = pid
+    const want = settings.get().stream.streamScreen
+    if (!want || !helper.available || screen.getAllDisplays().length < 2) return
+    for (let i = 0; i < 30; i++) {
+      await new Promise((r) => setTimeout(r, 500))
+      if (client.streamPid !== pid || client.getState().phase !== 'streaming') return
+      const target = physScreens().find((s) => s.id === want)
+      if (!target) return
+      const info = await helper.windowInfo(pid).catch(() => null)
+      if (!info || info.iconic || info.width < 320) continue
+      if (screenOf(info) === want || overlayBusy) return
+      log('[overlay] opening the stream on the chosen screen')
+      overlayBusy = 'move'
+      pushOverlay()
+      try {
+        const moved = await helper.moveToScreen(pid, target).catch(() => null)
+        if (moved) windowInfo = moved
+      } finally {
+        overlayBusy = undefined
+        reraiseOverlay()
+      }
+      return
+    }
   }
   const hideOverlay = (backToGame: boolean): void => {
     const o = overlay
@@ -611,12 +753,15 @@ void app.whenReady().then(() => {
     const pid = client.streamPid
     if (backToGame && pid && helper.available) void helper.focus(pid).catch(() => undefined)
   }
+  onOverlayClose = () => hideOverlay(true)
   const toggleOverlay = (): void => {
     if (overlay?.isVisible()) hideOverlay(true)
     else void showOverlay().catch((e: unknown) => log('[overlay] show failed', e))
   }
   client.on('state', (s: ClientState) => {
     if (s.phase !== 'streaming' && !s.restarting) hideOverlay(false)
+    const pid = client.streamPid
+    if (s.phase === 'streaming' && pid && !s.restarting) void placeStream(pid).catch(() => undefined)
   })
 
   // ---------- Меню хоста поверх игры ----------
@@ -712,6 +857,16 @@ void app.whenReady().then(() => {
   const bindings: { name: HotkeyName; active: () => boolean; run: () => void }[] = [
     { name: 'clientMenu', active: inGame, run: () => toggleOverlay() },
     { name: 'clientMenuAlt', active: inGame, run: () => toggleOverlay() },
+    // Alt+F4 во время игры — отключиться (а не закрыть игру у хоста). Только в окне трансляции и в меню.
+    {
+      name: 'clientLeave',
+      active: inGame,
+      run: () => {
+        log('[hotkeys] disconnect by the hotkey')
+        hideOverlay(false)
+        client.cancel()
+      }
+    },
     { name: 'hostMenu', active: hosting, run: toggleHostMenu },
     { name: 'hostPause', active: hosting, run: () => void host.setInputPaused(!host.getState().inputPaused) },
     // Разрешить и отклонить — только пока есть запросы: в остальное время эти клавиши остаются игре.
@@ -764,7 +919,12 @@ void app.whenReady().then(() => {
       const combo = acc ? comboOf(acc) : null
       const active = !hotkeysSuspended && !!combo && b.active()
       hotkeyStatus[b.name] = !acc ? 'off' : active ? 'ok' : 'idle'
-      if (active) combos.push(`${b.name}:${combo}`)
+      if (active && b.name === 'clientLeave') {
+        // Только когда активно окно трансляции (процесс Moonlight) или меню Alt+Q.
+        const o = overlay && !overlay.isDestroyed() ? overlay : null
+        const fg = [client.streamPid ? `p${client.streamPid}` : '', o ? `h${Number(o.getNativeWindowHandle().readBigUInt64LE(0))}` : ''].filter(Boolean)
+        if (fg.length) combos.push(`${b.name}:${combo}:${fg.join(',')}`)
+      } else if (active) combos.push(`${b.name}:${combo}`)
     }
     const sig = combos.join(',')
     if (sig !== helperHotkeySig) {
@@ -788,6 +948,11 @@ void app.whenReady().then(() => {
     const keys = settings.get().hotkeys
     for (const b of bindings) {
       const acc = keys[b.name]
+      // Alt+F4 без помощника не занимаем: системное сочетание перестало бы закрывать окна во всех программах.
+      if (b.name === 'clientLeave') {
+        hotkeyStatus[b.name] = acc ? 'idle' : 'off'
+        continue
+      }
       const cur = registered.get(b.name)
       const want = !!acc && b.active()
       if (cur && (cur !== acc || !want)) {
@@ -1337,6 +1502,14 @@ void app.whenReady().then(() => {
   })
   handle(IPC.clientRestartStream, () => client.restartStream())
   handle(IPC.overlayClose, () => hideOverlay(true))
+  handle(IPC.overlayMoveTo, (id: string) => (typeof id === 'string' ? moveStream(id) : false))
+  handle(IPC.overlayWindowMode, (mode: StreamWindowMode) => (['fullscreen', 'borderless', 'windowed'].includes(mode) ? setStreamMode(mode) : false))
+  handle(IPC.overlayOpenApp, () => {
+    // Сначала главное окно (пока меню активно, Windows разрешает сменить окно), потом меню прячется.
+    showWindow()
+    win?.moveTop()
+    hideOverlay(false)
+  })
   handle(IPC.overlayOtherScreen, async () => {
     const pid = client.streamPid
     if (!pid || !helper.available) return false

@@ -80,7 +80,7 @@ export { isAccelerator }
 function normalizeHotkeys(h: Partial<HotkeySettings> | undefined, v7 = false): HotkeySettings {
   const out = { ...DEFAULT_HOTKEYS }
   for (const k of Object.keys(DEFAULT_HOTKEYS) as (keyof HotkeySettings)[]) {
-    if (isAccelerator(h?.[k])) out[k] = h![k]!
+    if (isAccelerator(h?.[k], k === 'clientLeave')) out[k] = h![k]!
   }
   // Версия 7: меню игрока было на Alt+F2 — неудобно тянуться во время игры. Кто его не менял, получает
   // Alt+Q (если Alt+Q не занят другим действием Streamly).
@@ -189,7 +189,8 @@ export function normalizeSettings(s: Settings): Settings {
       hdr: bool(st?.hdr, d.stream.hdr),
       yuv444: bool(st?.yuv444, d.stream.yuv444),
       singleGamepad: bool(st?.singleGamepad, d.stream.singleGamepad),
-      padMappings: normalizePadMappings(st?.padMappings)
+      padMappings: normalizePadMappings(st?.padMappings),
+      streamScreen: typeof st?.streamScreen === 'string' && /^\d{1,20}$/.test(st.streamScreen) ? st.streamScreen : ''
     },
     host: {
       mode: oneOf(s.host?.mode, ['stable', 'balanced', 'latency', 'quality'] as const, d.host.mode),

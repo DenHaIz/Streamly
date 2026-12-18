@@ -30,9 +30,9 @@ namespace Streamly
 
         public static void Emit(Dictionary<string, object> msg)
         {
-            string line = Json.Serialize(msg);
             lock (OutLock)
             {
+                string line = Json.Serialize(msg);
                 Console.Out.WriteLine(line);
                 Console.Out.Flush();
             }
@@ -69,6 +69,32 @@ namespace Streamly
                 {
                     var cmd = Json.Deserialize<Dictionary<string, object>>(line);
                     cmd.TryGetValue("id", out id);
+                    string name = Str(cmd, "cmd");
+                    if (name == "moveToScreen" || name == "setFullscreen")
+                    {
+                        // Перенос и смена вида окна ждут Moonlight несколько секунд: в своём потоке,
+                        // чтобы громкость и остальные команды не стояли за ними в очереди.
+                        object asyncId = id;
+                        var t = new Thread(() =>
+                        {
+                            var r = new Dictionary<string, object>();
+                            try
+                            {
+                                r["result"] = Handle(cmd, router);
+                                r["ok"] = true;
+                            }
+                            catch (Exception e)
+                            {
+                                r["ok"] = false;
+                                r["error"] = e.Message;
+                            }
+                            r["id"] = asyncId;
+                            Emit(r);
+                        });
+                        t.IsBackground = true;
+                        t.Start();
+                        continue;
+                    }
                     reply["result"] = Handle(cmd, router);
                     reply["ok"] = true;
                 }
@@ -108,6 +134,24 @@ namespace Streamly
                     }
                 case "cursorToOtherScreen":
                     return CursorToOtherScreen(Int(c, "pid"));
+                case "windowInfo":
+                    {
+                        // Окно трансляции: где оно и закрывает ли свой монитор целиком (полный экран или «без рамки»).
+                        IntPtr h = Native.MainWindow(Int(c, "pid"));
+                        return h == IntPtr.Zero ? null : WindowInfo(h);
+                    }
+                case "moveToScreen":
+                    lock (WindowOp) return MoveToScreen(Int(c, "pid"), new Rectangle(Int(c, "x"), Int(c, "y"), Int(c, "width"), Int(c, "height")));
+                case "setFullscreen":
+                    lock (WindowOp)
+                    {
+                        // Окно ↔ полный экран сочетанием Moonlight (Ctrl+Alt+Shift+X), без перезапуска трансляции.
+                        IntPtr h = Native.MainWindow(Int(c, "pid"));
+                        if (h == IntPtr.Zero) return null;
+                        ToggleFull(Int(c, "pid"), Bool(c, "full"));
+                        h = Native.MainWindow(Int(c, "pid"));
+                        return h == IntPtr.Zero ? null : WindowInfo(h);
+                    }
                 case "screens":
                     {
                         var list = new List<object>();
@@ -251,6 +295,118 @@ namespace Streamly
             if (under == IntPtr.Zero || Native.ProcessOf(under) == pid) under = Native.GetShellWindow();
             if (under != IntPtr.Zero) Native.Activate(under);
             return true;
+        }
+
+        /** Окно закрывает монитор целиком (с точностью до пары пикселей): полный экран или «без рамки». */
+        static bool Covers(Native.RECT r, Rectangle m)
+        {
+            return Math.Abs(r.Left - m.Left) <= 2 && Math.Abs(r.Top - m.Top) <= 2 && Math.Abs(r.Right - m.Right) <= 2 && Math.Abs(r.Bottom - m.Bottom) <= 2;
+        }
+
+        static bool IsFull(IntPtr h)
+        {
+            if (Native.IsIconic(h)) return false;
+            Native.RECT r;
+            Native.GetWindowRect(h, out r);
+            return Covers(r, Screen.FromHandle(h).Bounds);
+        }
+
+        static Dictionary<string, object> WindowInfo(IntPtr h)
+        {
+            Native.RECT r;
+            Native.GetWindowRect(h, out r);
+            var d = Rect(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top);
+            d["full"] = IsFull(h);
+            d["iconic"] = Native.IsIconic(h);
+            Rectangle m = Screen.FromHandle(h).Bounds;
+            d["screen"] = Rect(m.X, m.Y, m.Width, m.Height);
+            return d;
+        }
+
+        /**
+         * Окно трансляции в полный экран или в окно: Moonlight переключает это сочетанием Ctrl+Alt+Shift+X
+         * (в тот полный экран, с которым запущен: эксклюзивный или «без рамки»). Ждём, пока окно сменит вид.
+         */
+        static bool ToggleFull(int pid, bool wantFull)
+        {
+            IntPtr h = Native.MainWindow(pid);
+            if (h == IntPtr.Zero) return false;
+            if (Native.IsIconic(h)) Native.Restore(h);
+            if (IsFull(h) == wantFull) return true;
+            Native.RECT before;
+            Native.GetWindowRect(h, out before);
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                if (!Native.Activate(h))
+                {
+                    Thread.Sleep(80);
+                    Native.Activate(h);
+                }
+                Thread.Sleep(120);
+                Native.SendCombo(new[] { "ctrl", "alt", "shift", "x" });
+                // Эксклюзивный полный экран переключает режим монитора: это бывает и дольше 2 секунд. Повторяем
+                // сочетание, только если окно за полторы секунды совсем не сдвинулось (нажатие не дошло): иначе
+                // второе нажатие вернуло бы первое.
+                bool moved = false;
+                for (int i = 0; i < 120; i++)
+                {
+                    Thread.Sleep(50);
+                    h = Native.MainWindow(pid);
+                    if (h == IntPtr.Zero) return false;
+                    if (IsFull(h) == wantFull)
+                    {
+                        // Moonlight после смены вида пересоздаёт вывод картинки: даём ему закончить.
+                        Thread.Sleep(200);
+                        return true;
+                    }
+                    Native.RECT now;
+                    Native.GetWindowRect(h, out now);
+                    if (now.Left != before.Left || now.Top != before.Top || now.Right != before.Right || now.Bottom != before.Bottom || Native.IsIconic(h)) moved = true;
+                    if (!moved && i == 30) break;
+                }
+                if (moved) return IsFull(h) == wantFull;
+            }
+            return false;
+        }
+
+        /** Перенос и смена вида окна — по одной за раз: два потока не нажимают сочетания одному окну. */
+        static readonly object WindowOp = new object();
+
+        /**
+         * Перенос окна трансляции на другой монитор. В полном экране окно нельзя просто сдвинуть: SDL держит его
+         * на своём мониторе. Поэтому: в окно (сочетанием Moonlight), сдвинуть на середину нужного монитора,
+         * снова в полный экран — SDL разворачивает окно на том мониторе, где оно сейчас.
+         */
+        static object MoveToScreen(int pid, Rectangle target)
+        {
+            IntPtr h = Native.MainWindow(pid);
+            if (h == IntPtr.Zero) return null;
+            if (Native.IsIconic(h)) Native.Restore(h);
+            Screen to = Screen.FromRectangle(target);
+            if (Screen.FromHandle(h).DeviceName == to.DeviceName) return WindowInfo(h);
+            bool full = IsFull(h);
+            bool windowed = !full || ToggleFull(pid, false);
+            h = Native.MainWindow(pid);
+            if (h == IntPtr.Zero) return null;
+            if (windowed)
+            {
+                Native.RECT r;
+                Native.GetWindowRect(h, out r);
+                Rectangle wa = to.WorkingArea;
+                int w = Math.Min(r.Right - r.Left, wa.Width);
+                int hh = Math.Min(r.Bottom - r.Top, wa.Height);
+                Native.Place(h, wa.X + (wa.Width - w) / 2, wa.Y + (wa.Height - hh) / 2, w, hh);
+                Thread.Sleep(250);
+                if (full) ToggleFull(pid, true);
+            }
+            else
+            {
+                // Сочетание не сработало: двигаем окно «без рамки» прямо на весь нужный монитор.
+                Native.Place(h, to.Bounds.X, to.Bounds.Y, to.Bounds.Width, to.Bounds.Height);
+                Thread.Sleep(250);
+            }
+            h = Native.MainWindow(pid);
+            return h == IntPtr.Zero ? null : WindowInfo(h);
         }
 
         static Dictionary<string, object> Rect(int x, int y, int w, int h)
@@ -1231,6 +1387,9 @@ namespace Streamly
             public string Id;
             public int Vk;
             public int Mods;
+            /** Срабатывает, только когда активно окно этих процессов или одно из этих окон (пусто — всегда). */
+            public HashSet<int> FgPids;
+            public HashSet<long> FgHwnds;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -1249,6 +1408,8 @@ namespace Streamly
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
         [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr mod, WinEventProc fn, uint pid, uint tid, uint flags);
         [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
+        [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
 
         readonly object sync = new object();
         Combo[] combos = new Combo[0];
@@ -1262,17 +1423,36 @@ namespace Streamly
         DateTime lastInstall = DateTime.MinValue;
         readonly List<DateTime> reinstallAt = new List<DateTime>();
 
-        /** Сочетания в виде «id:vk:mods». Пустой список — перехватчик снимается. */
+        /**
+         * Сочетания в виде «id:vk:mods» или «id:vk:mods:p123,h456» — только когда активно окно процесса 123
+         * или окно 456 (Alt+F4 отключает от трансляции только в её окне и в меню, а не в любой программе).
+         * Пустой список — перехватчик снимается.
+         */
         public void Set(string[] list)
         {
             var next = new List<Combo>();
             foreach (string s in list)
             {
                 string[] p = s.Split(':');
-                if (p.Length != 3) continue;
+                if (p.Length != 3 && p.Length != 4) continue;
                 int vk, mods;
                 if (!int.TryParse(p[1], out vk) || !int.TryParse(p[2], out mods) || vk <= 0 || vk > 255) continue;
-                next.Add(new Combo { Id = p[0], Vk = vk, Mods = mods });
+                var combo = new Combo { Id = p[0], Vk = vk, Mods = mods };
+                if (p.Length == 4)
+                {
+                    combo.FgPids = new HashSet<int>();
+                    combo.FgHwnds = new HashSet<long>();
+                    foreach (string t in p[3].Split(','))
+                    {
+                        int pid;
+                        long hwnd;
+                        if (t.StartsWith("p") && int.TryParse(t.Substring(1), out pid)) combo.FgPids.Add(pid);
+                        else if (t.StartsWith("h") && long.TryParse(t.Substring(1), out hwnd)) combo.FgHwnds.Add(hwnd);
+                    }
+                    // Окна не заданы (трансляция ещё не открылась): сочетание пока не действует.
+                    if (combo.FgPids.Count == 0 && combo.FgHwnds.Count == 0) continue;
+                }
+                next.Add(combo);
             }
             lock (sync) combos = next.ToArray();
             if (thread == null && next.Count > 0)
@@ -1385,6 +1565,17 @@ namespace Streamly
             return m;
         }
 
+        bool ForegroundOk(Combo c)
+        {
+            if (c.FgPids == null) return true;
+            IntPtr fg = GetForegroundWindow();
+            if (fg == IntPtr.Zero) return false;
+            if (c.FgHwnds.Contains(fg.ToInt64())) return true;
+            uint pid;
+            GetWindowThreadProcessId(fg, out pid);
+            return c.FgPids.Contains((int)pid);
+        }
+
         IntPtr Proc(int n, IntPtr w, IntPtr l)
         {
             if (n >= 0)
@@ -1409,7 +1600,7 @@ namespace Streamly
                         {
                             foreach (Combo c in combos)
                             {
-                                if (c.Vk == vk && c.Mods == mods)
+                                if (c.Vk == vk && c.Mods == mods && ForegroundOk(c))
                                 {
                                     hit = c;
                                     break;
@@ -1929,18 +2120,44 @@ namespace Streamly
             }
         }
 
+        [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint mapType);
+
+        static KEYBDINPUT Key(string k, bool up)
+        {
+            ushort vk = Vk(k);
+            // Скан-код обязателен: SDL в Moonlight узнаёт сочетание по скан-коду, а символ клавиши зависит от раскладки
+            // (на русской X — это «Ч», и Ctrl+Alt+Shift+X без скан-кода Moonlight не замечал).
+            return new KEYBDINPUT { wVk = vk, wScan = (ushort)MapVirtualKey(vk, 0), dwFlags = up ? 2u : 0u };
+        }
+
         /** Нажимает клавиши по порядку и отпускает в обратном (как сочетание). */
         public static bool SendCombo(string[] keys)
         {
             if (keys.Length == 0) return false;
             var inputs = new List<INPUT>();
-            foreach (string k in keys) inputs.Add(new INPUT { type = 1, ki = new KEYBDINPUT { wVk = Vk(k) } });
-            for (int i = keys.Length - 1; i >= 0; i--) inputs.Add(new INPUT { type = 1, ki = new KEYBDINPUT { wVk = Vk(keys[i]), dwFlags = 2 } });
+            foreach (string k in keys) inputs.Add(new INPUT { type = 1, ki = Key(k, false) });
+            for (int i = keys.Length - 1; i >= 0; i--) inputs.Add(new INPUT { type = 1, ki = Key(keys[i], true) });
             INPUT[] arr = inputs.ToArray();
             return SendInput((uint)arr.Length, arr, Marshal.SizeOf(typeof(INPUT))) == arr.Length;
         }
 
         [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+        [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+        [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+
+        /** Свёрнутое окно — обратно на экран (SW_RESTORE). */
+        public static void Restore(IntPtr h)
+        {
+            ShowWindow(h, 9);
+            for (int i = 0; i < 20 && IsIconic(h); i++) Thread.Sleep(50);
+        }
+
+        /** Сдвинуть и задать размер, не меняя порядок окон и фокус. */
+        public static void Place(IntPtr h, int x, int y, int w, int hh)
+        {
+            const uint NOZORDER = 0x4, NOACTIVATE = 0x10;
+            SetWindowPos(h, IntPtr.Zero, x, y, w, hh, NOZORDER | NOACTIVATE);
+        }
 
         /** Пустая клавиша (0xFF): её никто не обрабатывает, но Windows больше не считает Alt или Win нажатыми «в одиночку». */
         public static void TapDummyKey()

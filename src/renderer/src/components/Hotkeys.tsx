@@ -13,7 +13,7 @@ export function showKey(acc: string): string {
 }
 import { Button, Row } from '@/components/ui'
 
-const ORDER: HotkeyName[] = ['clientMenu', 'clientMenuAlt', 'hostMenu', 'hostPause', 'hostAllow', 'hostDeny']
+const ORDER: HotkeyName[] = ['clientMenu', 'clientMenuAlt', 'clientLeave', 'hostMenu', 'hostPause', 'hostAllow', 'hostDeny']
 
 /**
  * Поле записи сочетания: нажмите поле, затем сочетание. Esc — отмена, Backspace — выключить.
@@ -55,7 +55,7 @@ function HotkeyInput({ name, value, onChange }: { name: HotkeyName; value: strin
       const acc = acceleratorFromEvent(e)
       // Только модификатор (ждём основную клавишу) или клавиша, которую назначить нельзя.
       if (!acc) return
-      if (!isAccelerator(acc)) return setError(t('hotkeys.invalid', { key: acc }))
+      if (!isAccelerator(acc, name === 'clientLeave')) return setError(t('hotkeys.invalid', { key: acc }))
       const other = ORDER.find((k) => k !== name && all[k] === acc)
       if (other) return setError(t('hotkeys.duplicate', { key: acc, what: t(`hotkeys.names.${other}`) }))
       setError(null)

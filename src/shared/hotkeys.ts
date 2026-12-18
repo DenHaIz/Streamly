@@ -6,10 +6,11 @@ const RESERVED = new Set(['Alt+F4', 'Alt+Tab', 'Alt+Space', 'Alt+Escape', 'Ctrl+
 /**
  * Сочетание клавиш в формате Electron: модификаторы и одна клавиша. Без модификатора — только F13–F24
  * (обычную клавишу или F1–F12 игра бы потеряла). Пустая строка — сочетание выключено.
+ * allowAltF4 — для «Отключиться от трансляции»: Alt+F4 там и есть привычное сочетание.
  */
-export function isAccelerator(v: unknown): v is string {
+export function isAccelerator(v: unknown, allowAltF4 = false): v is string {
   if (v === '') return true
-  if (typeof v !== 'string' || v.length > 40 || RESERVED.has(v)) return false
+  if (typeof v !== 'string' || v.length > 40 || (RESERVED.has(v) && !(allowAltF4 && v === 'Alt+F4'))) return false
   const parts = v.split('+')
   const key = parts.pop()!
   const mods = parts
@@ -86,7 +87,7 @@ const VK: Record<string, number> = {
  * модификаторы: 1 Ctrl, 2 Alt, 4 Shift, 8 Win). null — сочетание выключено или не разобрано.
  */
 export function comboOf(acc: string): string | null {
-  if (!acc || !isAccelerator(acc)) return null
+  if (!acc || !isAccelerator(acc, true)) return null
   const parts = acc.split('+')
   const key = parts.pop()!
   let vk: number | undefined

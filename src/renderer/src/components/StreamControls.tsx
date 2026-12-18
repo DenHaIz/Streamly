@@ -29,7 +29,7 @@ export function StreamControls() {
 }
 
 /** Качество, которое сейчас действует для этого хоста: своё для хоста или общее. */
-function useHostQuality(): { address?: string; quality: QualityProfile; perHost: boolean } {
+export function useHostQuality(): { address?: string; quality: QualityProfile; perHost: boolean } {
   const st = useApp((s) => s.settings!.stream)
   const hostQuality = useApp((s) => s.settings!.hostQuality)
   const address = useApp((s) => s.client.host?.address)
@@ -38,7 +38,7 @@ function useHostQuality(): { address?: string; quality: QualityProfile; perHost:
 }
 
 /** Запомнить качество для текущего хоста и перезапустить трансляцию. */
-async function applyHostQuality(address: string | undefined, q: QualityProfile): Promise<void> {
+export async function applyHostQuality(address: string | undefined, q: QualityProfile): Promise<void> {
   const update = useApp.getState().updateSettings
   if (address) await update({ hostQuality: { [address]: q } })
   else await update({ stream: q })
@@ -324,14 +324,14 @@ function QualityRow() {
 
 type TFn = (k: string, o?: Record<string, unknown>) => string
 
-function summary(a: { width: number; height: number; fps: number; bitrateKbps: number }, t: TFn): string {
+export function summary(a: { width: number; height: number; fps: number; bitrateKbps: number }, t: TFn): string {
   return [a.height ? `${a.height}p` : null, `${a.fps} FPS`, a.bitrateKbps ? t('settings.mbps', { value: Math.round(a.bitrateKbps / 100) / 10 }) : t('settings.bitrateAuto')]
     .filter(Boolean)
     .join(' · ')
 }
 
 /** Moonlight сообщает о потерях: предлагаем снизить качество в одно нажатие. */
-function NetworkWarning() {
+export function NetworkWarning() {
   const { t } = useTranslation()
   const poor = useApp((s) => s.client.poorNetwork)
   const jitter = useApp((s) => s.client.jitterMs)
@@ -375,6 +375,64 @@ function NetworkWarning() {
  */
 export function StreamStats({ withMoonlight }: { withMoonlight?: boolean }) {
   const { t } = useTranslation()
+  const { c, items, enc } = useStatItems()
+  const hostAddress = c.hostAddress
+  const [check, setCheck] = useState(false)
+  return (
+    <div className="sc-block stats-block">
+      <div className="sc-row-head">
+        <div className="sc-title">
+          <Activity size={14} /> {t('stats.title')}
+        </div>
+        <div className="sc-head-actions">
+          {hostAddress && (
+            <Button size="sm" variant="ghost" icon={<Radar size={14} />} onClick={() => setCheck(true)} title={t('settings.channelTip')}>
+              {t('settings.channel')}
+            </Button>
+          )}
+          {withMoonlight && (
+            <Button size="sm" variant="ghost" onClick={() => void api().overlay.toggleStats()} title={t('stats.moonlightHint')}>
+              {t('stats.moonlight')}
+            </Button>
+          )}
+        </div>
+      </div>
+      <ChannelCheckModal open={check} address={hostAddress} onClose={() => setCheck(false)} />
+      <div className="stats-grid">
+        {items.map((i) => (
+          <div key={i.label} className="stat">
+            <span className="stat-label">{i.label}</span>
+            <span className={`stat-value ${i.tone ?? ''}`}>{i.value}</span>
+          </div>
+        ))}
+      </div>
+      <StatTips c={c} software={enc?.vendor === 'software'} />
+    </div>
+  )
+}
+
+/** Советы под статистикой: потери не от битрейта, скачки пинга, ретранслятор, Wi-Fi, кодирование процессором. */
+export function StatTips({ c, software }: { c: ReturnType<typeof useStatItems>['c']; software: boolean }) {
+  const { t } = useTranslation()
+  if (!(c.relaySuspect || c.wifi || software || c.pingSpikes || c.lossNotBitrate)) return null
+  return (
+    <div className="stats-tips">
+      {c.lossNotBitrate && <div className="sc-hint warn">{t('stats.lossNotBitrate')}</div>}
+      {c.pingSpikes && (
+        <div className="sc-hint warn">
+          {t(c.pingSpikes.cause === 'line' ? 'stats.spikesLine' : c.pingSpikes.cause === 'route' ? 'stats.spikesRoute' : 'stats.spikes', { ms: c.pingSpikes.maxMs, count: c.pingSpikes.count })}
+        </div>
+      )}
+      {c.relaySuspect && <div className="sc-hint warn">{t('stats.relayTip')}</div>}
+      {c.wifi && <div className="sc-hint">{t('stats.wifiTip')}</div>}
+      {software && <div className="sc-hint warn">{t('stats.softwareTip')}</div>}
+    </div>
+  )
+}
+
+/** Пункты статистики трансляции (для блока статистики и окна «Статистика и сеть» в меню Alt+Q). */
+export function useStatItems() {
+  const { t } = useTranslation()
   // Только поля статистики: остальное состояние клиента не перерисовывает блок.
   const c = useApp(
     useShallow((s) => ({
@@ -397,8 +455,6 @@ export function StreamStats({ withMoonlight }: { withMoonlight?: boolean }) {
       hostAddress: s.client.host?.address
     }))
   )
-  const hostAddress = c.hostAddress
-  const [check, setCheck] = useState(false)
   const enc = c.policy?.encoder
   const items: { label: string; value: string; tone?: 'warn' | 'ok' }[] = [
     {
@@ -441,47 +497,5 @@ export function StreamStats({ withMoonlight }: { withMoonlight?: boolean }) {
       tone: c.poorNetwork || c.congested || c.wifi ? 'warn' : 'ok'
     }
   ]
-  return (
-    <div className="sc-block stats-block">
-      <div className="sc-row-head">
-        <div className="sc-title">
-          <Activity size={14} /> {t('stats.title')}
-        </div>
-        <div className="sc-head-actions">
-          {hostAddress && (
-            <Button size="sm" variant="ghost" icon={<Radar size={14} />} onClick={() => setCheck(true)} title={t('settings.channelTip')}>
-              {t('settings.channel')}
-            </Button>
-          )}
-          {withMoonlight && (
-            <Button size="sm" variant="ghost" onClick={() => void api().overlay.toggleStats()} title={t('stats.moonlightHint')}>
-              {t('stats.moonlight')}
-            </Button>
-          )}
-        </div>
-      </div>
-      <ChannelCheckModal open={check} address={hostAddress} onClose={() => setCheck(false)} />
-      <div className="stats-grid">
-        {items.map((i) => (
-          <div key={i.label} className="stat">
-            <span className="stat-label">{i.label}</span>
-            <span className={`stat-value ${i.tone ?? ''}`}>{i.value}</span>
-          </div>
-        ))}
-      </div>
-      {(c.relaySuspect || c.wifi || enc?.vendor === 'software' || c.pingSpikes || c.lossNotBitrate) && (
-        <div className="stats-tips">
-          {c.lossNotBitrate && <div className="sc-hint warn">{t('stats.lossNotBitrate')}</div>}
-          {c.pingSpikes && (
-            <div className="sc-hint warn">
-              {t(c.pingSpikes.cause === 'line' ? 'stats.spikesLine' : c.pingSpikes.cause === 'route' ? 'stats.spikesRoute' : 'stats.spikes', { ms: c.pingSpikes.maxMs, count: c.pingSpikes.count })}
-            </div>
-          )}
-          {c.relaySuspect && <div className="sc-hint warn">{t('stats.relayTip')}</div>}
-          {c.wifi && <div className="sc-hint">{t('stats.wifiTip')}</div>}
-          {enc?.vendor === 'software' && <div className="sc-hint warn">{t('stats.softwareTip')}</div>}
-        </div>
-      )}
-    </div>
-  )
+  return { c, items, enc }
 }

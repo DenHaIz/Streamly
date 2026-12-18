@@ -81,7 +81,10 @@ const bridge: StreamlyBridge = {
   overlay: {
     close: () => invoke(IPC.overlayClose),
     toOtherScreen: () => invoke(IPC.overlayOtherScreen),
-    toggleStats: () => invoke(IPC.overlayToggleStats)
+    toggleStats: () => invoke(IPC.overlayToggleStats),
+    moveTo: (id) => invoke(IPC.overlayMoveTo, id),
+    setWindowMode: (mode) => invoke(IPC.overlayWindowMode, mode),
+    openApp: () => invoke(IPC.overlayOpenApp)
   },
   on: (event, cb) => {
     let set = listeners.get(event)

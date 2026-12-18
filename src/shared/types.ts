@@ -50,6 +50,8 @@ export interface StreamSettings {
    * Записываются мастером «Настроить кнопки» и передаются Moonlight (SDL_GAMECONTROLLERCONFIG).
    */
   padMappings: Record<string, string>
+  /** Монитор для трансляции (id монитора Electron, выбран в меню Alt+Q); пусто — где откроет Moonlight. */
+  streamScreen: string
 }
 
 /** Качество для конкретного хоста (запоминается из меню Alt+Q). */
@@ -240,6 +242,8 @@ export interface HotkeySettings {
   hostAllow: string
   /** Отклонить первый запрос. */
   hostDeny: string
+  /** Отключиться от трансляции (Alt+F4): только когда активно окно трансляции или меню игрока. */
+  clientLeave: string
 }
 
 export type HotkeyName = keyof HotkeySettings
@@ -252,7 +256,8 @@ export const DEFAULT_HOTKEYS: HotkeySettings = {
   hostMenu: 'Alt+F3',
   hostPause: 'Alt+F12',
   hostAllow: 'Alt+F6',
-  hostDeny: 'Alt+F7'
+  hostDeny: 'Alt+F7',
+  clientLeave: 'Alt+F4'
 }
 
 export interface UpdateSettings {
@@ -314,7 +319,8 @@ export const DEFAULT_SETTINGS: Omit<Settings, 'deviceId' | 'nickname' | 'languag
     yuv444: false,
     // Steam Input и DS4Windows у игрока показывают геймпад дважды: у хоста появлялось два. Один на ПК — частый случай.
     singleGamepad: true,
-    padMappings: {}
+    padMappings: {},
+    streamScreen: ''
   },
   host: {
     mode: 'balanced',

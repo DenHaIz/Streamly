@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type { AppInfo, ClientState, DeepPartial, DiscoveredHost, HostState, HotkeyName, HotkeyStatus, Invite, NetStatus, Settings, UpdateState } from '@shared/types'
 import { api } from '@/lib/bridge'
+import type { OverlayInfo } from '@shared/ipc'
 import i18n, { setLanguage } from '@/i18n'
 import { playChime } from '@/lib/sound'
 
@@ -35,7 +36,7 @@ interface AppStore {
   client: ClientState
   hosts: DiscoveredHost[]
   /** Меню Alt+Q (только в его окне). */
-  overlay: { open: boolean; screens: number }
+  overlay: OverlayInfo
   /** Приглашение, которое предлагаем принять. */
   invite: Invite | null
   update: UpdateState | null
@@ -71,7 +72,7 @@ export const useApp = create<AppStore>((set, get) => ({
   host: null,
   client: { phase: 'idle' },
   hosts: [],
-  overlay: { open: false, screens: 1 },
+  overlay: { open: false, screens: [] },
   invite: null,
   setInvite: (invite) => set({ invite }),
   update: null,

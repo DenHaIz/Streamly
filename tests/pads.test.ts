@@ -68,6 +68,7 @@ describe('hotkeys through the helper', () => {
     expect(comboOf('Ctrl+Alt+Up')).toBe(`${0x26}:3`)
     expect(comboOf('F13')).toBe(`${0x7c}:0`)
     expect(comboOf('')).toBeNull()
-    expect(comboOf('Alt+F4')).toBeNull()
+    // Alt+F4 — только для «Отключиться от трансляции» (проверяет settings), помощнику его можно передать.
+    expect(comboOf('Alt+F4')).toBe(`${0x73}:2`)
   })
 })

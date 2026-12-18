@@ -1,6 +1,6 @@
 // Фейковый API основного процесса для разработки интерфейса в браузере (npm run dev:web).
 // Имитирует хост с входящими запросами и клиент с поиском и подключением.
-import type { BridgeEvent, BridgeEvents, StreamlyBridge } from '@shared/ipc'
+import type { BridgeEvent, BridgeEvents, OverlayInfo, StreamlyBridge } from '@shared/ipc'
 import type { ClientState, DiscoveredHost, HostDisplay, HostState, NetStatus, Settings, TrustedFriendView, UpdateState, VpnStatus } from '@shared/types'
 import { NO_INPUT } from '@shared/perms'
 import { DEFAULT_SETTINGS } from '@shared/types'
@@ -153,7 +153,15 @@ const bridge: StreamlyBridge = {
   openLogs: async () => undefined,
   copyDiagnostics: async () => void navigator.clipboard?.writeText('Streamly diagnostics (mock)').catch(() => undefined),
   // ?invite=1 — показать приглашение при запуске.
-  getHotkeys: async () => ({ clientMenu: 'idle', clientMenuAlt: 'idle', hostMenu: 'ok', hostPause: 'ok', hostAllow: 'idle', hostDeny: params.get('taken') === '1' ? 'taken' : 'idle' }),
+  getHotkeys: async () => ({
+    clientMenu: location.hash === '#overlay' ? 'ok' : 'idle',
+    clientMenuAlt: location.hash === '#overlay' ? 'ok' : 'idle',
+    clientLeave: location.hash === '#overlay' ? 'ok' : 'idle',
+    hostMenu: 'ok',
+    hostPause: 'ok',
+    hostAllow: 'idle',
+    hostDeny: params.get('taken') === '1' ? 'taken' : 'idle'
+  }),
   logError: async (text) => console.warn('[ui error]', text),
   suspendHotkeys: async () => undefined,
   async exportLogs() {
@@ -439,11 +447,24 @@ const bridge: StreamlyBridge = {
   },
   overlay: {
     async close() {
-      emit('overlay', { open: false, screens: 2 })
-      setTimeout(() => emit('overlay', { open: true, screens: 2 }), 1200)
+      emit('overlay', { ...overlayState, open: false })
+      setTimeout(() => emit('overlay', { ...overlayState, open: true }), 1200)
     },
     toOtherScreen: async () => true,
-    toggleStats: async () => true
+    toggleStats: async () => true,
+    async moveTo(id) {
+      emit('overlay', (overlayState = { ...overlayState, busy: 'move' }))
+      await wait(1400)
+      emit('overlay', (overlayState = { ...overlayState, busy: undefined, streamScreen: id }))
+      return true
+    },
+    async setWindowMode(mode) {
+      emit('overlay', (overlayState = { ...overlayState, busy: 'mode' }))
+      await wait(700)
+      emit('overlay', (overlayState = { ...overlayState, busy: undefined, windowMode: mode }))
+      return true
+    },
+    openApp: async () => undefined
   },
   on(event, cb) {
     let set = listeners.get(event)
@@ -457,7 +478,20 @@ const bridge: StreamlyBridge = {
 window.streamly = bridge
 
 // В браузере меню Alt+Q открыто сразу.
-if (location.hash === '#overlay') setTimeout(() => emit('overlay', { open: true, screens: 2 }), 50)
+if (location.hash === '#overlay') setTimeout(() => emit('overlay', overlayState), 50)
+
+// Меню Alt+Q: ?screens=1|2|3 — сколько мониторов у игрока.
+const screenCount = Number(params.get('screens') ?? 2)
+let overlayState: OverlayInfo = {
+  open: true,
+  screens: [
+    { id: '101', x: 0, y: 0, width: 2560, height: 1440, primary: true },
+    { id: '102', x: 2560, y: 360, width: 1920, height: 1080, primary: false },
+    { id: '103', x: -1080, y: 0, width: 1080, height: 1920, primary: false }
+  ].slice(0, screenCount),
+  streamScreen: '101',
+  windowMode: 'borderless'
+}
 
 // Окна хоста поверх игры: хост сразу запущен (запросы появятся сами), меню открыто.
 if (location.hash === '#hostmenu' || location.hash === '#hostnotify') {

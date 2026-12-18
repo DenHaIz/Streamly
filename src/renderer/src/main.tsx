@@ -2,6 +2,7 @@ import { StrictMode, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles/theme.css'
 import './styles/screens.css'
+import './styles/overlay.css'
 import { App } from './App'
 import { Overlay } from './screens/Overlay'
 import { HostMenu, HostNotify } from './screens/HostOverlays'
@@ -46,6 +47,8 @@ async function boot(): Promise<void> {
   const view = views[location.hash]
   if (view) document.documentElement.classList.add('overlay-mode')
   if (location.hash === '#hostnotify') document.documentElement.classList.add('notify-mode')
+  // Меню игрока: размеры в rem от корневого шрифта, который зависит от размера монитора (styles/overlay.css).
+  if (location.hash === '#overlay') document.documentElement.classList.add('player-overlay')
   await useApp.getState().init()
   initI18n(useApp.getState().settings!.language)
   createRoot(document.getElementById('root')!).render(<StrictMode>{view ? view() : <App />}</StrictMode>)

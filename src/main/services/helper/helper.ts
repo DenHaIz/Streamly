@@ -39,6 +39,13 @@ export interface Rect {
   height: number
 }
 
+/** Окно трансляции: где оно, закрывает ли монитор целиком (полный экран, «без рамки») и свёрнуто ли. */
+export interface WindowInfo extends Rect {
+  full: boolean
+  iconic: boolean
+  screen: Rect
+}
+
 export interface NetAdapter {
   name: string
   description: string
@@ -202,6 +209,20 @@ export class Helper extends EventEmitter {
   /** Курсор на другой монитор и фокус на окно под ним (Moonlight отпускает мышь). */
   cursorToOtherScreen(pid: number): Promise<boolean> {
     return this.call<boolean>('cursorToOtherScreen', { pid })
+  }
+
+  windowInfo(pid: number): Promise<WindowInfo | null> {
+    return this.call<WindowInfo | null>('windowInfo', { pid }, 2000)
+  }
+
+  /** Перенести окно трансляции на монитор (границы в пикселях Windows); в полном экране — через окно и обратно. */
+  moveToScreen(pid: number, screen: Rect): Promise<WindowInfo | null> {
+    return this.call<WindowInfo | null>('moveToScreen', { pid, ...screen }, 30000)
+  }
+
+  /** Окно ↔ полный экран сочетанием Moonlight, без перезапуска. */
+  setFullscreen(pid: number, full: boolean): Promise<WindowInfo | null> {
+    return this.call<WindowInfo | null>('setFullscreen', { pid, full }, 20000)
   }
 
   /** Названия видеокарт (WMI Win32_VideoController). */

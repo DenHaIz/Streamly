@@ -137,6 +137,22 @@ describe('0.5: hotkeys and logs', () => {
     expect(n.hotkeys.hostMenu).toBe('Ctrl+F9')
   })
 
+  it('0.7.1: Alt+F4 disconnects from the stream, only for that action; the stream monitor is remembered', async () => {
+    const { isAccelerator } = await import('@shared/hotkeys')
+    expect(isAccelerator('Alt+F4', true)).toBe(true)
+    expect(isAccelerator('Alt+Tab', true)).toBe(false)
+    const base = normalizeSettings({} as Settings)
+    expect(base.hotkeys.clientLeave).toBe('Alt+F4')
+    expect(base.stream.streamScreen).toBe('')
+    // Старые настройки без нового сочетания получают его; Alt+F4 на другое действие не назначить.
+    const n = normalizeSettings({ ...base, hotkeys: { clientMenu: 'Alt+F4', clientLeave: 'Ctrl+Shift+F4' } as never, stream: { ...base.stream, streamScreen: '2779098405' } })
+    expect(n.hotkeys.clientMenu).toBe('Alt+Q')
+    expect(n.hotkeys.clientLeave).toBe('Ctrl+Shift+F4')
+    expect(n.stream.streamScreen).toBe('2779098405')
+    expect(normalizeSettings({ ...base, hotkeys: { clientLeave: '' } as never }).hotkeys.clientLeave).toBe('')
+    expect(normalizeSettings({ ...base, stream: { ...base.stream, streamScreen: '../x' } }).stream.streamScreen).toBe('')
+  })
+
   it('0.7: moves the player menu from the old Alt+F2 default to Alt+Q once', async () => {
     const { comboOf } = await import('@shared/hotkeys')
     expect(comboOf('Alt+Q')).toBe(`${0x51}:2`)

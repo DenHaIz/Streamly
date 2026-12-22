@@ -146,6 +146,8 @@ export function pingInternet(opts: { count: number; intervalMs: number; servers?
     const sentAt = new Map<number, number>()
     const out: Samples = []
     let server = 0
+    /** Первые запросы, на которые не ответил закрытый сервер: это не потери канала. */
+    let skip = 0
     let timer: NodeJS.Timeout | null = null
     const base = Math.floor(Math.random() * 30000)
     const finish = (): void => {
@@ -156,7 +158,7 @@ export function pingInternet(opts: { count: number; intervalMs: number; servers?
         /* уже закрыт */
       }
       while (out.length < opts.count) out.push(null)
-      resolve(out)
+      resolve(out.slice(skip))
     }
     s.on('error', finish)
     s.on('message', (msg) => {
@@ -177,7 +179,10 @@ export function pingInternet(opts: { count: number; intervalMs: number; servers?
           setTimeout(finish, REPLY_TIMEOUT_MS)
           return
         }
-        if (i === 4 && out.every((x) => x === null) && server < servers.length - 1) server++
+        if (i === 4 && out.every((x) => x === null) && server < servers.length - 1) {
+          server++
+          skip = i
+        }
         const id = base + i
         sentAt.set(id, performance.now())
         out.push(null)

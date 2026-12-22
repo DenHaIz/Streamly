@@ -82,6 +82,33 @@ describe('updates', () => {
     expect((await u.check(true)).status).toBe('latest')
   })
 
+  it('a double click on "Restart and update" runs the installer once and shows that Streamly is closing', async () => {
+    const b = new FakeBackend()
+    const steps: string[] = []
+    const u = service(b, steps)
+    await u.check()
+    await u.download()
+    const first = u.install()
+    expect(u.getState().installing).toBe(true)
+    await Promise.all([first, u.install()])
+    expect(steps).toEqual(['cleanup'])
+    expect(b.installed).toEqual([true, true])
+  })
+
+  it('"Check" pressed during a background check shows its progress and its error', async () => {
+    const b = new FakeBackend()
+    let fail!: (e: Error) => void
+    b.checkForUpdates = () => new Promise((_, no) => (fail = no))
+    const u = service(b)
+    const background = u.check(false)
+    expect(u.getState().status).toBe('idle')
+    void u.check(true)
+    expect(u.getState().status).toBe('checking')
+    fail(new Error('net::ERR_INTERNET_DISCONNECTED'))
+    await background
+    expect(u.getState()).toMatchObject({ status: 'error', error: 'network' })
+  })
+
   it('without the updater (dev build) reports unsupported', async () => {
     const u = new UpdateService({ backend: null, currentVersion: '0.4.0', autoCheck: () => true, skipped: () => '', beforeInstall: async () => undefined })
     expect((await u.check()).status).toBe('unsupported')

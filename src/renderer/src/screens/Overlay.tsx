@@ -29,6 +29,7 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
+import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import type { OverlayScreen, StreamWindowMode } from '@shared/ipc'
 import { NO_INPUT, type InputPerms } from '@shared/perms'
@@ -65,6 +66,9 @@ function Menu() {
   const tiles = useRef<Partial<Record<SheetKey, HTMLButtonElement | null>>>({})
   const close = (): void => void api().overlay.close()
 
+  // Прошлая неудача со сменой вида окна к новому открытию меню не относится.
+  useEffect(() => useModeFailed.setState({ failed: false }), [])
+
   // Для проверки вёрстки в браузере (npm run dev:web): ?sheet=stats|detail|pads|input — окно открыто сразу.
   useEffect(() => {
     if (!import.meta.env.DEV) return
@@ -95,11 +99,17 @@ function Menu() {
   ]
   const anchor = sheet ? tiles.current[sheet] : null
   const onClosed = (): void => setSheet(null)
+  // Окно закрылось — фокус снова на его плитке (до этого она под окном и недоступна).
+  const lastSheet = useRef<SheetKey | null>(null)
+  useEffect(() => {
+    if (!sheet && lastSheet.current) tiles.current[lastSheet.current]?.focus({ preventScroll: true })
+    lastSheet.current = sheet
+  }, [sheet])
 
   return (
     <div className="ovm" role="dialog" aria-label={t('overlay.title')} onMouseDown={onDown}>
-      <TopBar />
-      <main className="ovm-stage" data-empty="">
+      <TopBar inert={!!sheet} />
+      <main className="ovm-stage" data-empty="" inert={!!sheet}>
         <div className="ovm-wrap" data-empty="">
           <NetworkWarning />
           <div className="ovm-grid" data-empty="">
@@ -142,7 +152,7 @@ function Menu() {
           </div>
         </div>
       </main>
-      <Dock />
+      <Dock inert={!!sheet} />
       {sheet === 'stats' && anchor && <StatsSheet anchor={anchor} onClosed={onClosed} />}
       {sheet === 'detail' && anchor && <DetailSheet anchor={anchor} onClosed={onClosed} />}
       {sheet === 'pads' && anchor && <PadsSheet anchor={anchor} onClosed={onClosed} />}
@@ -194,7 +204,7 @@ const Bars = ({ level }: { level: 1 | 2 | 3 }) => (
 // Верхняя полоса: хост, время в игре, сеть; связь, качество, игроки, часы.
 // ---------------------------------------------------------------------------------------------
 
-function TopBar() {
+function TopBar({ inert }: { inert: boolean }) {
   const { t } = useTranslation()
   const c = useApp(
     useShallow((s) => ({
@@ -220,7 +230,7 @@ function TopBar() {
         .join(' · ')
     : null
   return (
-    <header className="ovm-top">
+    <header className="ovm-top" inert={inert}>
       <div className="ovm-top-in">
         <div className="ovm-brand">
           <span className="ovm-logo">
@@ -300,7 +310,7 @@ function Card({ icon, title, aside, children }: { icon: ReactNode; title: string
 
 function SoundCard() {
   const { t } = useTranslation()
-  const [vol, change] = useVolume()
+  const [vol, change, toggleMute] = useVolume()
   const mute = useApp((s) => s.settings!.stream.muteHostChat)
   const chat = useApp((s) => s.client.hostChat)
   const update = useApp((s) => s.updateSettings)
@@ -314,7 +324,7 @@ function SoundCard() {
   return (
     <Card icon={<Volume2 className="ovm-i" />} title={t('ovm.sound')}>
       <div className="ovm-row">
-        <button className="ovm-ico btn-like" onClick={() => change(vol === 0 ? 100 : 0)} title={vol === 0 ? t('stream.unmute') : t('stream.mute')} aria-label={vol === 0 ? t('stream.unmute') : t('stream.mute')}>
+        <button className="ovm-ico btn-like" onClick={toggleMute} title={vol === 0 ? t('stream.unmute') : t('stream.mute')} aria-label={vol === 0 ? t('stream.unmute') : t('stream.mute')}>
           <Icon className="ovm-i" />
         </button>
         <div className="ovm-main">
@@ -363,8 +373,8 @@ function InputCard() {
               key={key}
               className={`ovm-tile ${on ? 'sel' : ''} ${byHost ? 'locked' : ''}`}
               aria-pressed={on}
-              disabled={byHost}
-              title={byHost ? t('stream.offByHost') : t('stream.myInputHint')}
+              disabled={byHost || !!paused}
+              title={byHost ? t('stream.offByHost') : paused ? t('stream.pausedByHost') : t('stream.myInputHint')}
               onClick={() => void api().client.setSelfOff({ [key]: !selfOff[key] })}
             >
               <span className="ovm-tt">
@@ -449,7 +459,7 @@ function QualityCard() {
       <div className="ovm-lbl" style={{ marginTop: 'var(--gap)' }}>
         {t('ovm.priority')} <span className="ovm-h">{prio === 'auto' && hostMode ? t('settings.modeHostNow', { mode: t(`settings.modes.${hostMode}`) }) : t('ovm.priorityHint')}</span>
       </div>
-      <Seg<ClientPriority> value={prio} onChange={setPrio} options={prios.map((v) => ({ value: v, label: t(`settings.modes.${v}`) }))} />
+      <Seg<ClientPriority> label={t('ovm.priority')} value={prio} onChange={setPrio} options={prios.map((v) => ({ value: v, label: t(`settings.modes.${v}`) }))} />
       {dirty || restarting ? (
         <div className="ovm-now apply">
           <RotateCw className={`ovm-i ${restarting ? 'spin' : ''}`} />
@@ -479,16 +489,44 @@ function QualityCard() {
 }
 
 /** Переключатель-сегменты во всю ширину (выбор режима, разрешения, частоты). */
-function Seg<T extends string | number>({ value, onChange, options, className = '' }: { value: T; onChange: (v: T) => void; options: { value: T; label: string }[]; className?: string }) {
+function Seg<T extends string | number>({ value, onChange, options, label, className = '' }: { value: T; onChange: (v: T) => void; options: { value: T; label: string }[]; label: string; className?: string }) {
+  // Стрелки — как у обычной группы переключателей; Tab останавливается только на выбранном.
+  const onKey = (e: React.KeyboardEvent<HTMLButtonElement>): void => {
+    const dir = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0
+    if (!dir) return
+    e.preventDefault()
+    const i = (Math.max(0, options.findIndex((o) => o.value === value)) + dir + options.length) % options.length
+    onChange(options[i].value)
+    e.currentTarget.parentElement?.querySelectorAll('button')[i]?.focus()
+  }
+  const known = options.some((o) => o.value === value)
   return (
-    <div className={`ovm-seg ${className}`} role="radiogroup">
-      {options.map((o) => (
-        <button key={String(o.value)} role="radio" aria-checked={o.value === value} className={o.value === value ? 'on' : ''} onClick={() => onChange(o.value)}>
+    <div className={`ovm-seg ${className}`} role="radiogroup" aria-label={label}>
+      {options.map((o, i) => (
+        <button
+          key={String(o.value)}
+          role="radio"
+          aria-checked={o.value === value}
+          tabIndex={o.value === value || (!known && i === 0) ? 0 : -1}
+          className={o.value === value ? 'on' : ''}
+          onClick={() => onChange(o.value)}
+          onKeyDown={onKey}
+        >
           {o.label}
         </button>
       ))}
     </div>
   )
+}
+
+/** Moonlight не сменил вид окна: подсказка в карточке «Монитор и окно» (кнопка есть и внизу). */
+const useModeFailed = create<{ failed: boolean }>(() => ({ failed: false }))
+async function changeMode(m: StreamWindowMode): Promise<void> {
+  useModeFailed.setState({ failed: false })
+  const ok = await api()
+    .overlay.setWindowMode(m)
+    .catch(() => false)
+  useModeFailed.setState({ failed: !ok })
 }
 
 /** Вид окна до «Свернуть в окно»: «Развернуть» возвращает его (меню собирается заново при каждом открытии). */
@@ -502,6 +540,7 @@ function ScreenCard() {
   const [target, setTarget] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
   const [modeTarget, setModeTarget] = useState<StreamWindowMode | null>(null)
+  const modeFailed = useModeFailed((s) => s.failed)
   const mode = ov.windowMode ?? displayMode
   if (mode !== 'windowed') lastFullMode = mode
   const screens = [...ov.screens].sort((a, b) => a.x - b.x || a.y - b.y)
@@ -517,9 +556,7 @@ function ScreenCard() {
   const setMode = (m: StreamWindowMode): void => {
     if (ov.busy || restarting || m === mode) return
     setModeTarget(m)
-    void api()
-      .overlay.setWindowMode(m)
-      .finally(() => setModeTarget(null))
+    void changeMode(m).finally(() => setModeTarget(null))
   }
   const modes: { v: StreamWindowMode; icon: ReactNode }[] = [
     { v: 'fullscreen', icon: <ModeFull /> },
@@ -573,8 +610,8 @@ function ScreenCard() {
             </button>
           ))}
         </div>
-        <div className="ovm-h ovm-center" style={{ marginTop: 'var(--gap-s)' }}>
-          {(mode === 'fullscreen' && modeTarget === 'borderless') || (mode === 'borderless' && modeTarget === 'fullscreen') ? t('ovm.modeRestart') : t('ovm.modeHint')}
+        <div className={`ovm-h ovm-center ${modeFailed ? 'warn' : ''}`} style={{ marginTop: 'var(--gap-s)' }}>
+          {modeFailed ? t('ovm.modeFailed') : (mode === 'fullscreen' && modeTarget === 'borderless') || (mode === 'borderless' && modeTarget === 'fullscreen') ? t('ovm.modeRestart') : t('ovm.modeHint')}
         </div>
       </div>
     </Card>
@@ -604,7 +641,7 @@ function MoreSummary({ k }: { k: SheetKey }) {
 // Нижняя панель: большие «Вернуться в игру» и «Отключиться», посередине четыре действия.
 // ---------------------------------------------------------------------------------------------
 
-function Dock() {
+function Dock({ inert }: { inert: boolean }) {
   const { t } = useTranslation()
   const ov = useApp((s) => s.overlay)
   const displayMode = useApp((s) => s.settings!.stream.displayMode)
@@ -616,7 +653,9 @@ function Dock() {
   useEffect(() => () => window.clearTimeout(timer.current), [])
   const mode = ov.windowMode ?? displayMode
   const windowed = mode === 'windowed'
+  const askedAt = useRef(0)
   const ask = (): void => {
+    askedAt.current = performance.now()
     setConfirm(true)
     window.clearTimeout(timer.current)
     // Не ответили — кнопка возвращается сама: случайный клик не выкидывает из игры.
@@ -624,7 +663,7 @@ function Dock() {
   }
   const menuKeys = [keys.clientMenu, keys.clientMenuAlt].filter(Boolean).map(showKey).join(', ') || '—'
   return (
-    <footer className={`ovm-dock ${confirm ? 'confirming' : ''}`}>
+    <footer className={`ovm-dock ${confirm ? 'confirming' : ''}`} inert={inert}>
       <div className="ovm-dock-in">
         <button className="ovm-big play" onClick={() => void api().overlay.close()}>
           <span className="ovm-bi">
@@ -645,7 +684,7 @@ function Dock() {
             className="ovm-tool"
             disabled={!!ov.busy || restarting}
             title={windowed ? t('ovm.toFullHint') : t('ovm.toWindowHint')}
-            onClick={() => void api().overlay.setWindowMode(windowed ? lastFullMode : 'windowed')}
+            onClick={() => void changeMode(windowed ? lastFullMode : 'windowed')}
           >
             {ov.busy === 'mode' ? <RotateCw className="ovm-i spin" /> : windowed ? <Maximize2 className="ovm-i" /> : <AppWindow className="ovm-i" />}
             <b>{windowed ? t('ovm.toFull') : t('ovm.toWindow')}</b>
@@ -663,7 +702,8 @@ function Dock() {
           <div className="ovm-confirm" role="alertdialog">
             <div className="ovm-q">{t('ovm.leaveAsk')}</div>
             <div className="ovm-qb">
-              <button className="ovm-yes" onClick={() => void api().client.cancel()}>
+              {/* «Да» появляется на месте кнопки «Отключиться»: второй щелчок двойного нажатия не считается ответом. */}
+              <button className="ovm-yes" onClick={() => performance.now() - askedAt.current > 400 && void api().client.cancel()}>
                 {t('ovm.leaveYes')}
               </button>
               <button className="ovm-no" autoFocus onClick={() => setConfirm(false)}>
@@ -758,6 +798,7 @@ function SheetWindow({
     }
     place(fit())
     const f = fin.current!
+    sh.focus({ preventScroll: true })
     // Содержимое выросло или уменьшилось (появились «Отмена» и «Применить», советы в статистике): окно — по нему.
     const ro = new ResizeObserver(() => {
       if (closing.current) return
@@ -804,7 +845,7 @@ function SheetWindow({
   return (
     <>
       <div className="ovm-sheet-scrim" ref={scrim} onMouseDown={close} />
-      <section className="ovm-sheet" ref={sheet} role="dialog" aria-label={title} style={{ visibility: 'hidden' }}>
+      <section className="ovm-sheet" ref={sheet} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} style={{ visibility: 'hidden' }}>
         <div className="ovm-sheet-head" ref={head}>
           <span className="ovm-ico">{icon}</span>
           <span className="ovm-main">
@@ -945,22 +986,22 @@ function DetailSheet({ anchor, onClosed }: SheetProps) {
         <div className="ovm-pc">
           <div className="ovm-set stacked">
             <div className="ovm-t">{t('ovm.resolution')}</div>
-            <Seg<Resolution> value={d.resolution} onChange={(v) => set({ resolution: v })} options={resolutions} />
+            <Seg<Resolution> label={t('settings.resolution')} value={d.resolution} onChange={(v) => set({ resolution: v })} options={resolutions} />
           </div>
           <div className="ovm-set stacked">
             <div className="ovm-t">{t('ovm.fps')}</div>
-            <Seg<number> value={d.fps} onChange={(v) => set({ fps: v })} options={fpsList.map((v) => ({ value: v, label: String(v) }))} />
+            <Seg<number> label={t('settings.fps')} value={d.fps} onChange={(v) => set({ fps: v })} options={fpsList.map((v) => ({ value: v, label: String(v) }))} />
           </div>
           <div className="ovm-set stacked">
             <div>
               <div className="ovm-t">{t('ovm.bitrate')}</div>
               <div className="ovm-h">{t('ovm.bitrateHint')}</div>
             </div>
-            <Seg<number> value={d.bitrateKbps} onChange={(v) => set({ bitrateKbps: v })} options={[{ value: 0, label: t('settings.bitrateAuto') }, ...rates.map((v) => ({ value: v, label: String(v / 1000) }))]} />
+            <Seg<number> label={t('settings.bitrate')} value={d.bitrateKbps} onChange={(v) => set({ bitrateKbps: v })} options={[{ value: 0, label: t('settings.bitrateAuto') }, ...rates.map((v) => ({ value: v, label: String(v / 1000) }))]} />
           </div>
           <div className="ovm-set stacked">
             <div className="ovm-t">{t('ovm.codec')}</div>
-            <Seg<Codec> value={d.codec} onChange={(v) => set({ codec: v })} options={codecs} />
+            <Seg<Codec> label={t('settings.codec')} value={d.codec} onChange={(v) => set({ codec: v })} options={codecs} />
           </div>
         </div>
         <div className="ovm-pc">
@@ -1078,7 +1119,7 @@ function InputSheet({ anchor, onClosed }: SheetProps) {
               <div className="ovm-t">{t('ovm.sysKeys')}</div>
               <div className="ovm-h">{t('ovm.sysKeysHint')}</div>
             </div>
-            <Seg value={d.captureSystemKeys} onChange={(v) => setD((x) => ({ ...x, captureSystemKeys: v }))} options={(['never', 'fullscreen', 'always'] as const).map((v) => ({ value: v, label: t(`settings.captureModes.${v}`) }))} />
+            <Seg label={t('ovm.sysKeys')} value={d.captureSystemKeys} onChange={(v) => setD((x) => ({ ...x, captureSystemKeys: v }))} options={(['never', 'fullscreen', 'always'] as const).map((v) => ({ value: v, label: t(`settings.captureModes.${v}`) }))} />
           </div>
         </div>
         <div className="ovm-pc">

@@ -1,7 +1,7 @@
 {
   "name": "streamly",
   "productName": "Streamly",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "description": "Простой стриминг рабочего стола для друзей через Radmin VPN (Apollo + Moonlight)",
   "main": "out/main/index.js",
   "license": "GPL-3.0-only",
@@ -42,7 +42,7 @@
     "react-dom": "^19.2.0",
     "react-i18next": "^16.2.0",
     "typescript": "5.9.3",
-    "vite": "7.3.7",
+    "vite": "7.3.8",
     "vitest": "3.2.7",
     "zustand": "^5.0.8"
   },
@@ -50,5 +50,10 @@
     "esbuild@0.25.12": true,
     "esbuild@0.28.2": true
   },
-  "author": "DenHaIz <denister173@gmail.com>"
+  "author": "DenHaIz <denister173@gmail.com>",
+  "overrides": {
+    "electron-updater": {
+      "semver": "^7.8.6"
+    }
+  }
 }

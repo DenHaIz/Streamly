@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { DISCOVERY_PORT, SIGNALING_PORT } from '@shared/protocol'
-import { run, runElevatedScript, type ElevatedResult } from '../../elevate'
+import { psQuote, run, runElevatedScript, type ElevatedResult } from '../../elevate'
 
 export const APOLLO_SERVICE = 'ApolloService'
 export const FIREWALL_RULE = 'Streamly'
@@ -92,7 +92,7 @@ try {
 // Вывод в UTF-8, чтобы корректно сравнить путь с кириллицей (имя пользователя Windows).
 const FIREWALL_QUERY =
   "[Console]::OutputEncoding = [Text.Encoding]::UTF8; " +
-  `$r = Get-NetFirewallRule -DisplayName '${FIREWALL_RULE}' -ErrorAction SilentlyContinue; ($r | Get-NetFirewallApplicationFilter).Program; ($r | Get-NetFirewallAddressFilter).RemoteAddress`
+  `$r = Get-NetFirewallRule -DisplayName '${FIREWALL_RULE}' -ErrorAction SilentlyContinue | Where-Object { $_.Enabled -eq 'True' }; ($r | Get-NetFirewallApplicationFilter).Program; ($r | Get-NetFirewallAddressFilter).RemoteAddress`
 
 export interface ApolloInstallStatus {
   installed: boolean
@@ -106,6 +106,12 @@ export interface ApolloInstallStatus {
   /** Версия установленного Apollo (из свойств sunshine.exe), если удалось прочитать. */
   version?: string
 }
+
+/**
+ * Ручной запуск службы (START_TYPE 3) в выводе sc qc. Подписи полей sc.exe переводит («Тип_запуска : 3  DEMAND_START»),
+ * поэтому ищем само значение: до 0.7.2 на русской Windows проверка не проходила никогда и UAC появлялся при каждом «Я хост».
+ */
+export const isDemandStart = (qc: string): boolean => /:\s*3\s+DEMAND_START\b/.test(qc)
 
 async function serviceState(name: string): Promise<'missing' | 'running' | 'stopped'> {
   const s = await serviceDetail(name)
@@ -162,11 +168,9 @@ export class ApolloInstaller {
       run('sc.exe', ['qc', APOLLO_SERVICE]),
       run('sc.exe', ['sdshow', APOLLO_SERVICE]),
       existsSync(exe)
-        ? run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Item -LiteralPath '${exe.replace(/'/g, "''")}').VersionInfo.ProductVersion`])
+        ? run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Item -LiteralPath ${psQuote(exe)}).VersionInfo.ProductVersion`])
         : Promise.resolve({ code: 1, stdout: '', stderr: '' })
     ])
-    // START_TYPE 3 = DEMAND_START (ручной запуск).
-    const manual = /START_TYPE\s*:\s*3\b/.test(qc.stdout)
     const version = /\d+\.\d+\.\d+/.exec(ver.stdout)?.[0]
     return {
       installed: svc !== 'missing' || existsSync(exe),
@@ -175,12 +179,11 @@ export class ApolloInstaller {
       firewall: hasProgram(fw.stdout, this.programPath) && /100\.64\.0\.0\/(10|255\.192\.0\.0)/.test(fw.stdout),
       gamepadDriver: vigem !== 'missing',
       sunshineRunning: sunshine === 'running',
-      serviceControl: svc !== 'missing' && manual && hasServiceAce(sd.stdout),
+      serviceControl: svc !== 'missing' && isDemandStart(qc.stdout) && hasServiceAce(sd.stdout),
       version
     }
   }
 
-  /** Делает всё, что требует прав администратора, за одно окно UAC. */
   /** Запуск службы Apollo без прав администратора (после настройки serviceControl). */
   async startService(): Promise<boolean> {
     // Хост только что остановили и сразу включили снова: служба ещё останавливается, sc start не сработает.
@@ -199,6 +202,7 @@ export class ApolloInstaller {
     return r.code === 0 && (await waitService(APOLLO_SERVICE, 'stopped'))
   }
 
+  /** Делает всё, что требует прав администратора, за одно окно UAC. */
   async setup(opts: SetupOptions): Promise<ElevatedResult> {
     if (!opts.installApollo && !opts.firewall && !opts.startService && !opts.installGamepad && !opts.serviceControl) return { ok: true }
     // Без закреплённого хэша не ставим (проверка дублируется и внутри скрипта).

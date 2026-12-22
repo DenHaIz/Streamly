@@ -9,7 +9,34 @@ import { HostMenu, HostNotify } from './screens/HostOverlays'
 import { initI18n } from './i18n'
 import { useApp } from './store/app'
 import { api } from './lib/bridge'
-import { OverlayBoundary } from './components/ErrorBoundary'
+import { Boundary } from './components/ErrorBoundary'
+import { useTranslation } from 'react-i18next'
+
+/** Главное окно упало при отрисовке: вместо пустого экрана — кнопка перезагрузки (хостинг и трансляция продолжаются). */
+function Crashed() {
+  const { t } = useTranslation()
+  return (
+    <div className="crashed">
+      <h2>{t('errors.uiCrash')}</h2>
+      <p className="muted">{t('errors.uiCrashText')}</p>
+      <button className="btn btn-primary" onClick={() => location.reload()}>
+        {t('errors.uiReload')}
+      </button>
+    </div>
+  )
+}
+
+/** Окно поверх игры: после ошибки закрывается, при следующем открытии собирается заново. */
+function TopWindow({ watch, onFail, children }: { watch: () => unknown; onFail?: () => void; children: ReactNode }) {
+  return (
+    <Boundary onFail={onFail} resetKey={watch()}>
+      {children}
+    </Boundary>
+  )
+}
+const useOverlayOpen = (): boolean => useApp((s) => s.overlay.open)
+const useHostMenuOpen = (): boolean => useApp((s) => s.hostMenuOpen)
+const useAsking = (): string => useApp((s) => [...(s.host?.requests ?? []).map((r) => r.id), ...(s.host?.players ?? []).filter((p) => p.inputRequest).map((p) => p.deviceId)].join())
 
 /** Ошибки интерфейса — в журнал Streamly (для разбора по архиву журнала). */
 function reportErrors(): void {
@@ -24,24 +51,28 @@ function reportErrors(): void {
 
 async function boot(): Promise<void> {
   // В обычном браузере (npm run dev:web) нет Electron: подключаем фейковый API.
-  if (!window.streamly) await import('./dev/mockBridge')
+  if (!window.streamly && import.meta.env.DEV) await import('./dev/mockBridge')
+  if (!window.streamly) {
+    document.getElementById('root')!.textContent = 'Streamly: интерфейс не загрузился, переустановите Streamly. / The interface did not load, please reinstall Streamly.'
+    return
+  }
   reportErrors()
   // Окна поверх игры — то же приложение в прозрачном окне: меню игрока (Alt+Q), меню хоста и плашка запросов.
   const views: Record<string, (() => ReactNode) | undefined> = {
     '#overlay': () => (
-      <OverlayBoundary onFail={() => void api().overlay.close()}>
+      <TopWindow watch={useOverlayOpen} onFail={() => void api().overlay.close()}>
         <Overlay />
-      </OverlayBoundary>
+      </TopWindow>
     ),
     '#hostmenu': () => (
-      <OverlayBoundary onFail={() => void api().host.closeMenu()}>
+      <TopWindow watch={useHostMenuOpen} onFail={() => void api().host.closeMenu()}>
         <HostMenu />
-      </OverlayBoundary>
+      </TopWindow>
     ),
     '#hostnotify': () => (
-      <OverlayBoundary onFail={() => undefined}>
+      <TopWindow watch={useAsking}>
         <HostNotify />
-      </OverlayBoundary>
+      </TopWindow>
     )
   }
   const view = views[location.hash]
@@ -51,7 +82,7 @@ async function boot(): Promise<void> {
   if (location.hash === '#overlay') document.documentElement.classList.add('player-overlay')
   await useApp.getState().init()
   initI18n(useApp.getState().settings!.language)
-  createRoot(document.getElementById('root')!).render(<StrictMode>{view ? view() : <App />}</StrictMode>)
+  createRoot(document.getElementById('root')!).render(<StrictMode>{view ? view() : <Boundary fallback={<Crashed />}><App /></Boundary>}</StrictMode>)
 }
 
 void boot()

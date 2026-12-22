@@ -116,7 +116,8 @@ export class ApolloApi {
     if (!c) throw new ApolloError('auth', 'no credentials')
     const res = await this.raw('POST', '/api/login', { username: c.username, password: c.password }, false)
     if (res.status === 307) throw new ApolloError('needsSetup', 'credentials not set')
-    if (res.status !== 200) throw new ApolloError('auth', `login failed: ${res.status}`, res.status)
+    // Пароль не подошёл — только 4xx. Сбой самого Apollo — не повод просить другой пароль.
+    if (res.status !== 200) throw new ApolloError(res.status >= 500 ? 'http' : 'auth', `login failed: ${res.status}`, res.status)
     const setCookie = res.headers['set-cookie']
     const all = Array.isArray(setCookie) ? setCookie : setCookie ? [setCookie] : []
     const match = all.map((s) => /(?:^|;\s*)auth=([^;]+)/.exec(s)).find(Boolean)
@@ -202,10 +203,6 @@ export class ApolloApi {
   async submitPin(pin: string, name: string): Promise<boolean> {
     const r = await this.call<{ status?: boolean }>('POST', '/api/pin', { pin, name })
     return r.status === true
-  }
-
-  async getConfig(): Promise<Record<string, string>> {
-    return ApolloApi.stripConfig(await this.call<Record<string, unknown>>('GET', '/api/config'))
   }
 
   private static stripConfig(r: Record<string, unknown>): Record<string, string> {

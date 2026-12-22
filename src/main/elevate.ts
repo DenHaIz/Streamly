@@ -11,12 +11,27 @@ export interface ElevatedResult {
   steps?: string[]
 }
 
-/** Строка в одинарных кавычках PowerShell (внутри '' — экранированная кавычка). */
-export const psQuote = (s: string): string => `'${s.replace(/'/g, "''")}'`
+/**
+ * Строка в одинарных кавычках PowerShell (внутри '' — экранированная кавычка). Типографские ‘ ’ ‚ ‛ PowerShell
+ * тоже считает одинарными кавычками: путь вида C:\Users\O’Brien без удвоения ломал скрипт настройки.
+ */
+export const psQuote = (s: string): string => `'${s.replace(/['\u2018-\u201b]/g, '$&$&')}'`
+
+const SYSTEM32 = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32')
+/** Программы Windows — по полному пути: PATH у пользователя может быть каким угодно. */
+const SYSTEM_TOOLS: Record<string, string> = {
+  'powershell.exe': join(SYSTEM32, 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+  'sc.exe': join(SYSTEM32, 'sc.exe'),
+  ping: join(SYSTEM32, 'ping.exe'),
+  arp: join(SYSTEM32, 'arp.exe'),
+  netsh: join(SYSTEM32, 'netsh.exe'),
+  powercfg: join(SYSTEM32, 'powercfg.exe'),
+  'powercfg.exe': join(SYSTEM32, 'powercfg.exe')
+}
 
 export function run(file: string, args: string[], timeoutMs = 15000): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
-    execFile(file, args, { windowsHide: true, timeout: timeoutMs, encoding: 'utf8' }, (err, stdout, stderr) => {
+    execFile(SYSTEM_TOOLS[file] ?? file, args, { windowsHide: true, timeout: timeoutMs, encoding: 'utf8' }, (err, stdout, stderr) => {
       const code = err ? (typeof (err as NodeJS.ErrnoException & { code?: unknown }).code === 'number' ? Number(err.code) : 1) : 0
       resolve({ code, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') })
     })
@@ -58,7 +73,7 @@ export function elevatedCommand(script: string, params: Record<string, string | 
 
   const outer =
     `$ProgressPreference = 'SilentlyContinue'; ` +
-    `try { $p = Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -PassThru -WindowStyle Hidden ` +
+    `try { $p = Start-Process -FilePath ${psQuote(SYSTEM_TOOLS['powershell.exe'])} -Verb RunAs -Wait -PassThru -WindowStyle Hidden ` +
     `-ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-EncodedCommand','${inner}'); exit $p.ExitCode } ` +
     // PowerShell 5.1 оборачивает отказ в UAC в InvalidOperationException: код 1223 ищем по всей цепочке исключений.
     `catch { $e = $_.Exception; while ($e) { if ($e.NativeErrorCode -eq ${UAC_CANCELLED} -or $e.HResult -eq -2147023673 -or $e.Message -match 'canceled by the user|cancelled by the user|отменена пользователем') { exit ${UAC_CANCELLED} }; $e = $e.InnerException }; ` +

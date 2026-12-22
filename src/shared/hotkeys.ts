@@ -3,6 +3,9 @@
 /** Системные сочетания Windows, которые нельзя занимать. */
 const RESERVED = new Set(['Alt+F4', 'Alt+Tab', 'Alt+Space', 'Alt+Escape', 'Ctrl+Escape', 'Ctrl+Alt+Delete', 'Ctrl+Shift+Escape'])
 
+/** Сочетание занято самой Windows (Alt+Tab, Alt+F4 и другие). */
+export const isReserved = (acc: string): boolean => RESERVED.has(acc)
+
 /**
  * Сочетание клавиш в формате Electron: модификаторы и одна клавиша. Без модификатора — только F13–F24
  * (обычную клавишу или F1–F12 игра бы потеряла). Пустая строка — сочетание выключено.

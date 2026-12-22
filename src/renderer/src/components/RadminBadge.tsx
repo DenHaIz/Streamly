@@ -67,7 +67,7 @@ export function RadminHelp({ onDone, compact }: { onDone?: () => void; compact?:
   const recheck = async (): Promise<void> => {
     setChecking(true)
     try {
-      const n = await api().getNet()
+      const n = await api().scanNet()
       useApp.setState({ net: n })
       if (n.links.length > 0) onDone?.()
     } finally {

@@ -30,9 +30,11 @@ export function PadsCard() {
       setBusy(false)
     }
   }, [])
+  // По содержимому: настройки приходят новым объектом при любом изменении, а список геймпадов — запрос к SDL.
+  const mapped = JSON.stringify(mappings)
   useEffect(() => {
     void refresh()
-  }, [refresh, mappings])
+  }, [refresh, mapped])
 
   const reset = (guid: string): void => {
     // Пустая строка удаляет раскладку (настройки проверяют формат и отбрасывают её).
@@ -107,7 +109,9 @@ function PadWizard({ pad, onClose, onSaved, existing }: { pad: PadDeviceView | n
     rerender((n) => n + 1)
   }
   const { phase, step, binds } = st.current
+  /** Состояние покоя; settled — его удержали достаточно долго. */
   const rest = useRef<PadRawState | null>(null)
+  const settled = useRef(false)
   const waitRelease = useRef(true)
 
   // Новый запуск мастера — с чистого листа.
@@ -116,6 +120,7 @@ function PadWizard({ pad, onClose, onSaved, existing }: { pad: PadDeviceView | n
     apply({ phase: 'rest', step: 0, binds: {} })
     setFlash(null)
     rest.current = null
+    settled.current = false
     waitRelease.current = true
   }, [pad])
 
@@ -133,14 +138,16 @@ function PadWizard({ pad, onClose, onSaved, existing }: { pad: PadDeviceView | n
         if (cur.phase !== 'done' && cur.phase !== 'lost') apply({ phase: 'lost' })
         return
       }
-      if (cur.phase === 'lost') apply({ phase: rest.current ? 'steps' : 'rest' })
-      if (st.current.phase === 'rest' || !rest.current) {
-        // Состояние покоя: полсекунды ничего не трогают.
-        if (!restSince) restSince = Date.now()
-        rest.current = now
-        if (Date.now() - restSince > 600) {
-          apply({ phase: 'steps' })
+      if (cur.phase === 'lost') apply({ phase: settled.current ? 'steps' : 'rest' })
+      if (!settled.current || !rest.current) {
+        // Состояние покоя: полсекунды ничего не трогают. Шевельнули — отсчёт заново.
+        if (!rest.current || !isReleased(rest.current, now) || !isReleased(now, rest.current)) {
+          rest.current = now
+          restSince = Date.now()
+        } else if (Date.now() - restSince > 600) {
+          settled.current = true
           waitRelease.current = false
+          apply({ phase: 'steps' })
         }
         return
       }
@@ -190,8 +197,11 @@ function PadWizard({ pad, onClose, onSaved, existing }: { pad: PadDeviceView | n
     waitRelease.current = true
   }
   const restart = (): void => {
-    apply({ binds: {}, step: 0, phase: 'steps' })
+    // Состояние покоя тоже заново: в первый раз стик могли держать.
+    rest.current = null
+    settled.current = false
     waitRelease.current = true
+    apply({ binds: {}, step: 0, phase: 'rest' })
   }
 
   const count = Object.keys(binds).length

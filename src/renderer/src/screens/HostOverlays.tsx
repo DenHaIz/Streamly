@@ -147,7 +147,7 @@ export function HostMenu() {
                   {t('overlay.back')}
                 </Button>
               </footer>
-              <div className="overlay-tip">{t('hostMenu.tip', { key: keys.hostMenu || '—' })}</div>
+              <div className="overlay-tip">{t('hostMenu.tip', { key: showKey(keys.hostMenu) || '—' })}</div>
             </motion.div>
           </motion.div>
         )}

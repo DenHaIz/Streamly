@@ -214,7 +214,8 @@ const installer: InstallerLike = {
 
 let portSeq = 0
 function setup(maxPlayers = 4, extra: Partial<HostDeps> = {}) {
-  const port = 47_950 + (portSeq++ % 40)
+  // STREAMLY_TEST_PORT: части этого файла можно гонять одновременно, каждую на своих портах.
+  const port = Number(process.env.STREAMLY_TEST_PORT ?? 47_950) + (portSeq++ % 40)
   const apollo = new FakeApollo()
   const hostSettings = new SettingsService(tmp(), 'ru')
   hostSettings.update({ nickname: 'Хост', host: { maxPlayers } })
@@ -1167,6 +1168,91 @@ describe('host ↔ client flow', () => {
     await waitFor(() => dropped)
     await waitFor(() => moonlight.streams === 3 && client.getState().phase === 'streaming' && !client.getState().signalLost, 10000)
     expect(host.getState().requests).toHaveLength(0)
+  }, 25000)
+
+  it('comes back when Moonlight noticed the drop before the signaling connection did', async () => {
+    const { host, makeClient } = setup()
+    cleanups.push(() => host.stop())
+    await host.start()
+    const { client, moonlight } = makeClient('Вася')
+    cleanups.push(() => client.cancel())
+    await joined(host, client)
+    // Moonlight закрылся первым, запуск уже запрошен — и тут рвётся сигнальное соединение.
+    moonlight.drop()
+    await waitFor(() => client.getState().reconnecting)
+    hostSocketOf(host, 'Вася').terminate()
+    await waitFor(() => moonlight.streams === 2 && client.getState().phase === 'streaming' && !client.getState().signalLost && !client.getState().reconnecting, 12000)
+    expect(host.getState().requests).toHaveLength(0)
+  }, 25000)
+
+  it('too many drops in a row end with a connection error, and "connect again" starts clean', async () => {
+    const { host, makeClient } = setup()
+    cleanups.push(() => host.stop())
+    await host.start()
+    const { client, moonlight } = makeClient('Вася')
+    cleanups.push(() => client.cancel())
+    await joined(host, client)
+    for (let i = 0; i < 10 && client.getState().phase !== 'error'; i++) {
+      const n = moonlight.streams
+      moonlight.drop()
+      await waitFor(() => client.getState().phase === 'error' || (moonlight.streams > n && client.getState().phase === 'streaming' && !client.getState().reconnecting))
+    }
+    expect(client.getState()).toMatchObject({ phase: 'error', error: 'connection_lost' })
+    expect(client.getState().reconnecting).toBeFalsy()
+    expect(client.getState().restarting).toBeFalsy()
+  }, 25000)
+
+  it('a Moonlight that cannot be started is an error, not a hang', async () => {
+    const { host, makeClient } = setup()
+    cleanups.push(() => host.stop())
+    await host.start()
+    const { client, moonlight } = makeClient('Вася')
+    cleanups.push(() => client.cancel())
+    moonlight.stream = () => {
+      throw new Error('spawn EPERM')
+    }
+    await client.connect('127.0.0.1')
+    const req = await waitFor(() => host.getState().requests[0])
+    await host.respond(req.id, 'allow')
+    await waitFor(() => client.getState().phase === 'error')
+    expect(client.getState()).toMatchObject({ error: 'stream_failed', errorDetail: 'spawn EPERM' })
+  }, 15000)
+
+  it('turning auto quality off during the game: the manual quality is applied', async () => {
+    const { host, makeClient } = setup()
+    cleanups.push(() => host.stop())
+    await host.start()
+    const { client, settings, moonlight } = makeClient('Вася', { extra: { autoLowerAfterMs: 300 } })
+    settings.update({ stream: { autoQuality: true } })
+    cleanups.push(() => client.cancel())
+    await joined(host, client)
+    settings.update({ stream: { autoQuality: false, bitrateKbps: 8000 } })
+    client.restartStream()
+    await waitFor(() => moonlight.streams === 2 && client.getState().phase === 'streaming' && !client.getState().restarting)
+    expect(moonlight.lastStream?.bitrateKbps).toBe(8000)
+    expect(client.getState().active?.auto).toBeFalsy()
+    // Плохая связь ручное качество не меняет.
+    moonlight.say('00:01:02 - SDL Info (0): Connection status update: 1')
+    await new Promise((r) => setTimeout(r, 700))
+    expect(moonlight.streams).toBe(2)
+  }, 15000)
+
+  it('spectator and passed control last for one session, a trusted friend keeps their own permissions', async () => {
+    const { host, makeClient } = setup()
+    cleanups.push(() => host.stop())
+    await host.start()
+    const { client, settings } = makeClient('Вася')
+    cleanups.push(() => client.cancel())
+    await joined(host, client, 'trust')
+    const id = settings.get().deviceId
+    await host.setSpectator(id, true)
+    await waitFor(() => client.getState().perms?.keyboard === false)
+    await client.cancel()
+    await host.stop()
+    await host.start()
+    await client.connect('127.0.0.1')
+    await waitFor(() => client.getState().phase === 'streaming')
+    expect(client.getState().perms).toEqual({ keyboard: true, mouse: true, gamepad: true })
   }, 25000)
 
   it('the held place is released if the player does not come back', async () => {

@@ -27,6 +27,8 @@ namespace Streamly
         static readonly object OutLock = new object();
         static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
         static readonly KeyHook Keys = new KeyHook();
+        /** Команды, которые выполняются в своём потоке. */
+        static readonly string[] Slow = { "moveToScreen", "setFullscreen", "gpus", "decoders", "pads", "padState", "padClose" };
 
         public static void Emit(Dictionary<string, object> msg)
         {
@@ -70,10 +72,10 @@ namespace Streamly
                     var cmd = Json.Deserialize<Dictionary<string, object>>(line);
                     cmd.TryGetValue("id", out id);
                     string name = Str(cmd, "cmd");
-                    if (name == "moveToScreen" || name == "setFullscreen")
+                    if (Array.IndexOf(Slow, name) >= 0)
                     {
-                        // Перенос и смена вида окна ждут Moonlight несколько секунд: в своём потоке,
-                        // чтобы громкость и остальные команды не стояли за ними в очереди.
+                        // Перенос и смена вида окна ждут Moonlight несколько секунд, WMI, SDL и Direct3D тоже бывают
+                        // долгими: в своём потоке, чтобы громкость и меню поверх игры не стояли за ними в очереди.
                         object asyncId = id;
                         var t = new Thread(() =>
                         {
@@ -490,6 +492,12 @@ namespace Streamly
         /** Устройство, за которым закреплён Discord: сменились настоящие колонки — закрепляем заново. */
         string routedDevice;
         LoopbackBridge bridge;
+        /** Повтор звука не запускается (колонки заняты другой программой): следующая попытка с растущей паузой. */
+        int bridgeFails;
+        bool bridgeFailed;
+        DateTime bridgeStarted = DateTime.MinValue;
+        DateTime nextBridge = DateTime.MinValue;
+        readonly AutoResetEvent wake = new AutoResetEvent(false);
         string lastSnapshot = "";
         DateTime nextDeviceScan = DateTime.MinValue;
         DateTime nextProcessScan = DateTime.MinValue;
@@ -522,6 +530,7 @@ namespace Streamly
                     thread.IsBackground = true;
                     thread.Start();
                 }
+                wake.Set();
             }
         }
 
@@ -553,8 +562,18 @@ namespace Streamly
                 {
                     lock (sync) lastError = e.Message;
                 }
-                PublishIfChanged();
-                Thread.Sleep(400);
+                bool idle;
+                try
+                {
+                    PublishIfChanged();
+                }
+                catch (Exception e)
+                {
+                    Program.Log("router: " + e.Message);
+                }
+                // Хостинг выключен — следить не за чем: новая команда разбудит раньше.
+                lock (sync) idle = !enabled && bridge == null && routedPids.Count == 0;
+                wake.WaitOne(idle ? 5000 : 400);
             }
         }
 
@@ -583,21 +602,39 @@ namespace Streamly
 
             // Повтор виртуальных колонок на настоящие.
             bool wantMonitor = nowActive && mon;
-            if (wantMonitor && (bridge == null || bridge.Finished || bridge.Source != virtualId || bridge.Target != physicalId))
+            DateTime now = DateTime.UtcNow;
+            bool otherDevice = bridge != null && (bridge.Source != virtualId || bridge.Target != physicalId);
+            if (wantMonitor && (bridge == null || otherDevice || (bridge.Finished && now >= nextBridge)))
             {
                 if (bridge != null) bridge.Stop();
+                if (otherDevice) bridgeFails = 0;
                 bridge = new LoopbackBridge(virtualId, physicalId);
                 bridge.Start();
+                bridgeStarted = now;
+                bridgeFailed = false;
             }
             else if (!wantMonitor && bridge != null)
             {
                 bridge.Stop();
                 bridge = null;
+                bridgeFails = 0;
             }
+            bool running = bridge != null && !bridge.Finished;
+            if (bridge != null && bridge.Finished && !bridgeFailed)
+            {
+                // 1, 2, 4 … 30 с: колонки, занятые другой программой, не заставляют пробовать несколько раз в секунду.
+                bridgeFailed = true;
+                nextBridge = now.AddSeconds(Math.Min(30, 1 << Math.Min(bridgeFails, 5)));
+                bridgeFails++;
+            }
+            bool steady = running && (now - bridgeStarted).TotalSeconds > 3;
+            if (steady) bridgeFails = 0;
             lock (sync)
             {
-                monitoring = bridge != null && !bridge.Finished;
+                monitoring = running;
                 if (bridge != null && bridge.Error != null) lastError = bridge.Error;
+                // Снова всё в порядке (вернули наушники, выбрали другие колонки): прошлая ошибка больше не показывается.
+                else if (bridge == null || steady) lastError = null;
             }
 
             // Голосовой чат мимо трансляции. Закрепляем заранее, пока звук ещё на настоящих колонках: Discord
@@ -700,6 +737,7 @@ namespace Streamly
         public void Shutdown()
         {
             stopping = true;
+            wake.Set();
             if (thread != null) thread.Join(2000);
             if (bridge != null) bridge.Stop();
             try
@@ -1419,6 +1457,7 @@ namespace Streamly
         IntPtr hook = IntPtr.Zero;
         HookProc proc;
         WinEventProc fgProc;
+        WinEventProc desktopProc;
         Thread thread;
         DateTime lastInstall = DateTime.MinValue;
         readonly List<DateTime> reinstallAt = new List<DateTime>();
@@ -1470,6 +1509,9 @@ namespace Streamly
             fgProc = OnForeground;
             // EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT: вызывается в этом потоке через его очередь сообщений.
             SetWinEventHook(3, 3, IntPtr.Zero, fgProc, 0, 0, 0);
+            // EVENT_SYSTEM_DESKTOPSWITCH: блокировка (Win+L), Ctrl+Alt+Del, окно UAC.
+            desktopProc = OnDesktopSwitch;
+            SetWinEventHook(0x20, 0x20, IntPtr.Zero, desktopProc, 0, 0, 0);
             var timer = new System.Windows.Forms.Timer();
             timer.Interval = 100;
             timer.Tick += (s, e) => Tick();
@@ -1485,6 +1527,16 @@ namespace Streamly
             reinstallAt.Add(now.AddMilliseconds(150));
             reinstallAt.Add(now.AddMilliseconds(600));
             reinstallAt.Add(now.AddMilliseconds(1500));
+        }
+
+        /**
+         * Отпускание клавиш на защищённом рабочем столе до перехватчика не доходит: после Win+L клавиша Win
+         * считалась бы зажатой, и ни одно сочетание не срабатывало бы, пока её не нажмут ещё раз.
+         */
+        void OnDesktopSwitch(IntPtr h, uint ev, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
+        {
+            Array.Clear(down, 0, down.Length);
+            swallowed.Clear();
         }
 
         void Tick()
@@ -1669,6 +1721,7 @@ namespace Streamly
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] [return: MarshalAs(UnmanagedType.I1)] static extern bool SDL_IsGamepad(uint id);
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] static extern IntPtr SDL_OpenJoystick(uint id);
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] static extern void SDL_CloseJoystick(IntPtr j);
+        [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] [return: MarshalAs(UnmanagedType.I1)] static extern bool SDL_JoystickConnected(IntPtr j);
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] static extern int SDL_GetNumJoystickButtons(IntPtr j);
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] static extern int SDL_GetNumJoystickAxes(IntPtr j);
         [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] static extern int SDL_GetNumJoystickHats(IntPtr j);
@@ -1708,11 +1761,14 @@ namespace Streamly
         /** Выполнить в потоке SDL и дождаться результата. */
         static object Run(Func<object> fn)
         {
-            if (thread == null)
+            lock (queue)
             {
-                thread = new Thread(Loop);
-                thread.IsBackground = true;
-                thread.Start();
+                if (thread == null)
+                {
+                    thread = new Thread(Loop);
+                    thread.IsBackground = true;
+                    thread.Start();
+                }
             }
             object result = null;
             Exception error = null;
@@ -1806,6 +1862,13 @@ namespace Streamly
         {
             return Run(() =>
             {
+                // Раскладку сбросили: SDL помнит её до перезапуска, и список показывал бы «работает».
+                foreach (string m in added)
+                {
+                    if (Array.IndexOf(mappings, m) >= 0) continue;
+                    Shutdown();
+                    break;
+                }
                 Ensure(sdlPath, dbPath, mappings);
                 var list = new List<object>();
                 foreach (uint id in Ids())
@@ -1828,6 +1891,13 @@ namespace Streamly
             return Run(() =>
             {
                 Ensure(sdlPath, dbPath, new string[0]);
+                // Геймпад отключили: закрываем, а после подключения открываем заново (у него новый номер).
+                if (openJoy != IntPtr.Zero && !SDL_JoystickConnected(openJoy))
+                {
+                    SDL_CloseJoystick(openJoy);
+                    openJoy = IntPtr.Zero;
+                    openGuid = null;
+                }
                 if (openJoy == IntPtr.Zero || openGuid != guid)
                 {
                     if (openJoy != IntPtr.Zero) SDL_CloseJoystick(openJoy);
@@ -2173,8 +2243,10 @@ namespace Streamly
          */
         public static bool Raise(IntPtr h, bool activate)
         {
-            const uint NOSIZE = 0x1, NOMOVE = 0x2, NOACTIVATE = 0x10, SHOWWINDOW = 0x40;
-            SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, NOSIZE | NOMOVE | SHOWWINDOW | (activate ? 0 : NOACTIVATE));
+            const uint NOSIZE = 0x1, NOMOVE = 0x2, NOACTIVATE = 0x10;
+            // Команда могла ждать в очереди, а меню уже закрыли: спрятанное окно не показываем.
+            if (!IsWindowVisible(h)) return false;
+            SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, NOSIZE | NOMOVE | (activate ? 0 : NOACTIVATE));
             if (!activate || GetForegroundWindow() == h) return true;
             TapDummyKey();
             if (SetForegroundWindow(h) && GetForegroundWindow() == h) return true;

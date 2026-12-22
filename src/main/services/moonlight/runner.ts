@@ -41,6 +41,16 @@ export function pickResolution(native?: { width: number; height: number }, polic
   return [native.width, native.height]
 }
 
+/**
+ * Разрешение от автоподбора качества (720p или 1080p по битрейту) — предел, а не цель: на экране 1366×768
+ * или с монитором хоста меньше предела картинка только растягивалась бы, поэтому там остаётся «авто».
+ */
+export function fitResolution(limit: StreamSettings['resolution'], native?: { width: number; height: number }, policy?: StreamPolicy): StreamSettings['resolution'] {
+  if (limit === 'auto') return limit
+  const own = pickResolution(native, policy)
+  return own && own[0] * own[1] <= RES[limit][0] * RES[limit][1] ? 'auto' : limit
+}
+
 /** Битрейт примерно как у Moonlight «авто» (20 Мбит/с на 1080p60), но не выше потолка хоста. */
 export function pickBitrate(s: StreamSettings, size: [number, number] | undefined, fps: number, policy?: StreamPolicy): number | undefined {
   const cap = policy?.maxBitrateKbps ?? 0

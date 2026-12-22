@@ -236,8 +236,9 @@ export function Segmented<T extends string>({
   disabled?: boolean
 }) {
   const id = useId()
+  const rowLabel = useContext(RowLabel)
   return (
-    <div className={`segmented ${disabled ? 'disabled' : ''}`} role="radiogroup" aria-disabled={disabled || undefined}>
+    <div className={`segmented ${disabled ? 'disabled' : ''}`} role="radiogroup" aria-label={rowLabel} aria-disabled={disabled || undefined}>
       {options.map((o) => (
         <SegButton
           key={o.value}
@@ -364,9 +365,11 @@ export function Avatar({ name, size = 42 }: { name: string; size?: number }) {
   for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) % 360
   const initials = name
     .split(/\s+/)
-    .map((w) => w[0])
-    .join('')
+    // Первый символ целиком: у эмодзи в нике он занимает два элемента строки.
+    .map((w) => [...w][0] ?? '')
+    .filter(Boolean)
     .slice(0, 2)
+    .join('')
     .toUpperCase()
   return (
     <div
@@ -386,6 +389,7 @@ export function Avatar({ name, size = 42 }: { name: string; size?: number }) {
 
 export function Modal({ open, onClose, children }: { open: boolean; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
+  const titleId = useId()
   const closeRef = useRef(onClose)
   closeRef.current = onClose
   // Esc закрывает, фокус переходит внутрь окна и возвращается обратно после закрытия.
@@ -412,13 +416,25 @@ export function Modal({ open, onClose, children }: { open: boolean; onClose: () 
       }
     }
     window.addEventListener('keydown', onKey)
-    requestAnimationFrame(() => ref.current?.querySelector<HTMLElement>('button, input, [tabindex]')?.focus())
+    requestAnimationFrame(() => {
+      const box = ref.current
+      if (!box) return
+      // Имя окна для экранного диктора — его заголовок.
+      const title = box.querySelector('h2, h3')
+      if (title) {
+        title.id ||= titleId
+        box.setAttribute('aria-labelledby', title.id)
+      }
+      box.querySelector<HTMLElement>('button:not(:disabled), input:not(:disabled), select, [tabindex]')?.focus()
+    })
     return () => {
       window.removeEventListener('keydown', onKey)
       prev?.focus?.()
     }
   }, [open])
-  return (
+  // В body, а не на месте вызова: внутри анимируемой страницы или окна «Ещё настройки» (transform, overflow)
+  // position: fixed считается от них, и окно обрезалось.
+  return createPortal(
     <AnimatePresence>
       {open && (
         <motion.div className="backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose}>
@@ -437,7 +453,8 @@ export function Modal({ open, onClose, children }: { open: boolean; onClose: () 
           </motion.div>
         </motion.div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body
   )
 }
 

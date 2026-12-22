@@ -28,33 +28,42 @@ export function ChannelCheckModal({ open, address, onClose }: { open: boolean; a
   const [report, setReport] = useState<ChannelReport | null>(null)
   const [left, setLeft] = useState(0)
   const [seconds, setSeconds] = useState(CHECK_SECONDS)
+  /** Проверка не выполнилась (это не вывод о канале). */
+  const [failed, setFailed] = useState(false)
   const run = useRef(0)
+  const tick = useRef<number | undefined>(undefined)
 
   const start = useCallback(
     (long = false) => {
       const id = ++run.current
       const total = long ? LONG_SECONDS : CHECK_SECONDS
       setReport(null)
+      setFailed(false)
       setSeconds(total)
       setLeft(total)
       const began = Date.now()
-      const tick = window.setInterval(() => setLeft(Math.max(0, total - Math.floor((Date.now() - began) / 1000))), 500)
+      window.clearInterval(tick.current)
+      tick.current = window.setInterval(() => setLeft(Math.max(0, total - Math.floor((Date.now() - began) / 1000))), 500)
       void api()
         .client.channelCheck(address, long)
         .then((r) => id === run.current && setReport(r))
-        .catch(() => id === run.current && setReport({ wifi: false, verdict: 'no_internet', alternatives: [], at: Date.now() }))
-        .finally(() => window.clearInterval(tick))
+        .catch(() => id === run.current && setFailed(true))
+        .finally(() => id === run.current && window.clearInterval(tick.current))
     },
     [address]
   )
 
   useEffect(() => {
-    if (open) start()
-    // Закрыли во время проверки: её результат больше не нужен.
-    else run.current++
+    if (!open) return
+    start()
+    return () => {
+      // Закрыли во время проверки: её результат больше не нужен.
+      run.current++
+      window.clearInterval(tick.current)
+    }
   }, [open, start])
 
-  const running = !report
+  const running = !report && !failed
   const [title, text] = report ? (t(`channel.verdicts.${report.verdict}`, { returnObjects: true }) as [string, string]) : ['', '']
   const tone = report ? TONE[report.verdict] : 'accent'
   const names = (list: string[]): string => list.map((k) => t(`settings.netNames.${k}`)).join(', ')
@@ -74,6 +83,14 @@ export function ChannelCheckModal({ open, address, onClose }: { open: boolean; a
                 <div className="progress">
                   <motion.div className="progress-bar" initial={{ width: '0%' }} animate={{ width: '100%' }} transition={{ duration: seconds, ease: 'linear' }} />
                 </div>
+              </div>
+            </motion.div>
+          ) : !report ? (
+            <motion.div key="failed" className="channel-verdict warning" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }}>
+              <TriangleAlert size={22} />
+              <div>
+                <div className="channel-verdict-title">{t('channel.failed')}</div>
+                <div className="channel-verdict-text">{t('channel.failedText')}</div>
               </div>
             </motion.div>
           ) : (

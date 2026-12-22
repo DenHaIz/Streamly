@@ -38,6 +38,8 @@ import type { InputPerms } from '@shared/perms'
 import type { HostState, JoinRequestView, PlayerView } from '@shared/types'
 import { useApp } from '@/store/app'
 import { autoBitrateCap } from '@shared/quality'
+import { HOST_TUNING } from '@shared/modes'
+import { showKey } from '@/components/Hotkeys'
 import { api } from '@/lib/bridge'
 import { Avatar, Button, Modal, riseIn, softSpring, spring, stagger } from '@/components/ui'
 import { RadminHelp } from '@/components/RadminBadge'
@@ -64,10 +66,17 @@ export function Host() {
 
   // Заходя на экран (или когда появилась сеть Radmin или ZeroTier), сразу запускаем хост: пользователь уже нажал «Я хост».
   // Только при входе: после «Остановить» экран не должен перезапускать хост сам.
+  const firstStart = useRef(true)
   useEffect(() => {
+    if (host?.phase === 'running') firstStart.current = false
+  }, [host?.phase])
+  useEffect(() => {
+    if (!online) return
     const h = useApp.getState().host
-    const waitingForRadmin = h?.phase === 'error' && h.error === 'no_radmin'
-    if (online && (!h || h.phase === 'idle' || waitingForRadmin)) start()
+    const waitingForNet = h?.phase === 'error' && h.error === 'no_radmin'
+    // Остановленный хостинг возвращение сети не запускает.
+    if (waitingForNet || (firstStart.current && (!h || h.phase === 'idle'))) start()
+    firstStart.current = false
   }, [online])
 
   let body: ReactNode
@@ -195,7 +204,8 @@ function Credentials() {
   const { t } = useTranslation()
   const [user, setUser] = useState('')
   const [pass, setPass] = useState('')
-  const [bad, setBad] = useState(false)
+  /** wrong — Apollo не принял пароль, silent — Apollo не ответил. */
+  const [bad, setBad] = useState<'wrong' | 'silent' | null>(null)
   const [busy, setBusy] = useState(false)
   const [scope, animate] = useAnimate<HTMLInputElement>()
   const shake = (): void => {
@@ -209,11 +219,10 @@ function Credentials() {
     setBusy(true)
     try {
       const ok = await api().host.submitCredentials(user, pass)
-      setBad(!ok)
+      setBad(ok ? null : 'wrong')
       if (!ok) shake()
     } catch {
-      setBad(true)
-      shake()
+      setBad('silent')
     } finally {
       setBusy(false)
     }
@@ -233,10 +242,10 @@ function Credentials() {
       <h2 className="card-title">{t('host.credentialsTitle')}</h2>
       <p className="muted">{t('host.credentialsText')}</p>
       <div style={{ display: 'grid', gap: 12, textAlign: 'left', margin: '6px 0 18px' }}>
-        <input className={`input ${bad ? 'invalid' : ''}`} placeholder={t('host.username')} aria-label={t('host.username')} autoComplete="username" value={user} onChange={(e) => setUser(e.target.value)} autoFocus />
+        <input className={`input ${bad === 'wrong' ? 'invalid' : ''}`} placeholder={t('host.username')} aria-label={t('host.username')} autoComplete="username" value={user} onChange={(e) => setUser(e.target.value)} autoFocus />
         <input
           ref={scope}
-          className={`input ${bad ? 'invalid' : ''}`}
+          className={`input ${bad === 'wrong' ? 'invalid' : ''}`}
           type="password"
           placeholder={t('host.password')}
           aria-label={t('host.password')}
@@ -247,7 +256,7 @@ function Credentials() {
         <AnimatePresence>
           {bad && (
             <motion.div className="pill pill-danger" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 26 }} exit={{ opacity: 0, height: 0 }} style={{ overflow: 'hidden' }}>
-              {t('host.wrongCredentials')}
+              {t(bad === 'wrong' ? 'host.wrongCredentials' : 'host.apolloSilent')}
             </motion.div>
           )}
         </AnimatePresence>
@@ -309,12 +318,19 @@ function Dashboard({ host }: { host: HostState }) {
   const [confirmKickAll, setConfirmKickAll] = useState(false)
   const [stopping, setStopping] = useState(false)
   const capKbps = useApp((s) => s.settings?.host.maxBitrateKbps ?? 0)
+  const mode = useApp((s) => s.settings?.host.mode ?? 'balanced')
+  const pauseKey = useApp((s) => showKey(s.settings?.hotkeys.hostPause ?? ''))
   const toast = useApp((s) => s.toast)
   // Готовый текст-приглашение: что сделать другу, чтобы подключиться.
   const invite = async (): Promise<void> => {
-    const inv = await api().host.createInvite()
-    void api().copyText(inviteMessage(i18n.language === 'en' ? 'en' : 'ru', inviteParams(host, inv?.link ?? '')))
-    toast({ tone: 'success', text: t('host.inviteCopied') }, 6000)
+    try {
+      const inv = await api().host.createInvite()
+      if (!inv) throw new Error('no invite')
+      await api().copyText(inviteMessage(i18n.language === 'en' ? 'en' : 'ru', inviteParams(host, inv.link)))
+      toast({ tone: 'success', text: t('host.inviteCopied') }, 6000)
+    } catch {
+      toast({ tone: 'danger', text: t('hostMenu.inviteFailed') })
+    }
   }
   const stop = (): void => {
     if (stopping) return
@@ -341,7 +357,7 @@ function Dashboard({ host }: { host: HostState }) {
             <Button
               variant={host.inputPaused ? 'primary' : 'ghost'}
               icon={<Hand size={16} />}
-              title={`${host.inputPaused ? t('host.resumeInput') : t('host.pauseInput')} (Alt+F12)`}
+              title={`${host.inputPaused ? t('host.resumeInput') : t('host.pauseInput')}${pauseKey ? ` (${pauseKey})` : ''}`}
               aria-label={host.inputPaused ? t('host.resumeInput') : t('host.pauseInput')}
               onClick={() => void api().host.setInputPaused(!host.inputPaused)}
             >
@@ -396,7 +412,7 @@ function Dashboard({ host }: { host: HostState }) {
               <Upload size={13} />
               {host.uploadMbps !== undefined
                 ? t('host.uploadNow', { mbps: host.uploadMbps })
-                : t('host.upload', { mbps: Math.round((host.players.length * (capKbps === -1 ? autoBitrateCap(host.players.length) : capKbps)) / 1000) })}
+                : t('host.upload', { mbps: Math.round((host.players.length * (capKbps === -1 ? autoBitrateCap(host.players.length) * HOST_TUNING[mode].capFactor : capKbps)) / 1000) })}
             </div>
           )}
           {host.encoder && (
@@ -438,7 +454,7 @@ function Dashboard({ host }: { host: HostState }) {
         {host.inputPaused && (
           <motion.div className="card warn-card" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}>
             <Hand size={18} />
-            <span style={{ flex: 1 }}>{t('host.pausedBanner')}</span>
+            <span style={{ flex: 1 }}>{t('host.pausedBanner', { key: pauseKey ? ` (${pauseKey})` : '' })}</span>
             <Button size="sm" variant="primary" onClick={() => void api().host.setInputPaused(false)}>
               {t('host.resumeInput')}
             </Button>

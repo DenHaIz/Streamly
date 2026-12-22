@@ -148,6 +148,11 @@ interface Peer {
   /** Код из ссылки-приглашения. */
   inviteCode?: string
   viaInvite: boolean
+  /** Когда игроку разрешили запуск Moonlight: до 45 с он может подключаться. */
+  launchedAt?: number
+  /** Настройки игрока, которые ещё не применены: поток переключений применяется одним проходом. */
+  prefsTodo?: { input: boolean; chat: boolean }
+  prefsBusy?: boolean
   /** Просьба выдать ввод (что именно просит). */
   inputRequest?: InputPerms
   /** После отказа повторная просьба не раньше этого времени. */
@@ -180,6 +185,11 @@ const MAX_PENDING = 12
 const MAX_PENDING_PER_IP = 3
 /** Слот запуска стрима: пока не подключился предыдущий игрок (или пока не истёк срок), следующий ждёт. */
 const LAUNCH_SLOT_MS = 25_000
+/** Столько игрок ждёт начала трансляции после разрешения на запуск: в это время Apollo не перезапускаем и «Desktop» не закрываем. */
+const LAUNCH_WAIT_MS = 45_000
+/** Имя, с которым Streamly сопрягает игроков в Apollo: «ник · Streamly-a1b2c3». */
+const OUR_CLIENT_RE = / · Streamly-[0-9a-f]{6}$/
+const hasNoInput = (p: InputPerms): boolean => !p.keyboard && !p.mouse && !p.gamepad
 /** Сообщения от клиента: не больше 40 подряд и 8 в секунду в среднем. */
 const BUCKET_SIZE = 40
 const BUCKET_RATE = 8
@@ -292,6 +302,10 @@ export class HostController extends EventEmitter {
   private lastServiceKick = 0
   private apolloDown = false
   private serviceControl = false
+  /** Службу Apollo запустил Streamly: останавливаем её и после отменённого или неудачного запуска хоста. */
+  private serviceOurs = false
+  /** Счётчик опросов: без игроков Apollo опрашивается реже. */
+  private pollTick = 0
   gamepadDriver = true
   /** Мониторы хоста по логу Apollo. */
   private displays: HostDisplay[] = []
@@ -299,6 +313,8 @@ export class HostController extends EventEmitter {
   private appliedConfig = ''
   private pendingRestart = false
   private reconfiguring = false
+  /** Идущий перезапуск Apollo: допуск и сопряжение ждут его конца, а не получают отказ. */
+  private reconfigureDone: Promise<void> | null = null
   /** Звук идёт через виртуальные колонки, и Discord можно убрать из трансляции. */
   private routingMode = false
   /**
@@ -311,6 +327,8 @@ export class HostController extends EventEmitter {
   /** Когда Apollo последний раз видел хоть один поток (для закрытия «Desktop» после ухода всех). */
   private lastStreamAt = 0
   private appOpen = false
+  /** Игроку разрешили запуск, но поток ещё не виден: «Desktop» (и виртуальный монитор) мог открыться и без потока. */
+  private maybeOpen = false
   private encoder?: HostEncoder
   private gpuNames: string[] = []
   /** Ссылка-приглашение текущего сеанса хостинга. */
@@ -490,6 +508,8 @@ export class HostController extends EventEmitter {
 
   /** «Я хост»: проверки, при необходимости установка (UAC), настройка Apollo и запуск сигнализации. */
   async start(): Promise<void> {
+    // «Я хост» сразу после «Остановить»: дожидаемся остановки, а не пропускаем нажатие.
+    if (this.stopping) await this.stopping
     if (this.starting || this.phase === 'running') return
     this.starting = true
     const gen = this.gen
@@ -509,19 +529,39 @@ export class HostController extends EventEmitter {
       const needElevation = !st.firewall || !st.serviceControl
       if (needElevation) {
         const res = await this.d.installer.setup({ installApollo: false, firewall: !st.firewall, serviceControl: !st.serviceControl, startService: !st.running })
+        await this.serviceStarted(gen, res.ok && !st.running)
         this.check(gen)
         if (!res.ok) return this.setPhase('error', res.cancelled ? 'install_cancelled' : 'apollo_unreachable', res.error)
-      } else if (!st.running && !(await this.d.installer.startService())) {
+      } else if (!st.running) {
+        const ok = await this.d.installer.startService()
+        // И неудачный запуск: служба могла запуститься позже, чем мы её ждали.
+        await this.serviceStarted(gen, true)
         this.check(gen)
-        return this.setPhase('error', 'apollo_unreachable', 'ApolloService did not start')
+        if (!ok) return this.setPhase('error', 'apollo_unreachable', 'ApolloService did not start')
       }
       this.serviceControl = true
       await this.configure(gen)
     } catch (e) {
       this.onStartError(e, 'unknown')
     } finally {
-      this.starting = false
+      // После остановки флаг уже сброшен и мог достаться следующему запуску.
+      if (gen === this.gen) this.starting = false
     }
+  }
+
+  /**
+   * Служба Apollo запущена нами. Если хост за это время остановили, она больше не нужна:
+   * иначе Apollo работал бы до следующего запуска Streamly.
+   */
+  private async serviceStarted(gen: number, ours: boolean): Promise<void> {
+    if (!ours) return
+    this.serviceOurs = true
+    this.serviceControl = true
+    if (gen === this.gen) return
+    if (this.stopping) await this.stopping
+    if (this.phase !== 'idle' || this.starting) return
+    this.serviceOurs = false
+    await this.d.installer.stopService().catch(() => false)
   }
 
   /** Тихая установка Apollo из комплекта (одно окно UAC). */
@@ -529,9 +569,11 @@ export class HostController extends EventEmitter {
     if (this.starting || this.phase === 'running') return
     this.starting = true
     const gen = this.gen
+    let code: ErrorCode = 'apollo_install_failed'
     try {
       this.setPhase('installing')
       const res = await this.d.installer.setup({ installApollo: true, firewall: true, serviceControl: true, startService: true })
+      await this.serviceStarted(gen, res.ok)
       this.check(gen)
       if (!res.ok) {
         return res.cancelled ? this.setPhase('needsInstall', 'install_cancelled') : this.setPhase('error', 'apollo_install_failed', res.error)
@@ -539,12 +581,13 @@ export class HostController extends EventEmitter {
       const st = await this.d.installer.status()
       this.check(gen)
       this.gamepadDriver = st.gamepadDriver
-      this.serviceControl = st.serviceControl
+      // Установка прошла: дальше ошибки уже не про неё.
+      code = 'unknown'
       await this.configure(gen)
     } catch (e) {
-      this.onStartError(e, 'apollo_install_failed')
+      this.onStartError(e, code)
     } finally {
-      this.starting = false
+      if (gen === this.gen) this.starting = false
     }
   }
 
@@ -556,22 +599,28 @@ export class HostController extends EventEmitter {
     if (this.phase !== 'error') this.setPhase('error', code, String(e))
   }
 
-  /** Учётные данные Apollo, если он уже стоял у пользователя со своим паролем. */
+  /** Учётные данные Apollo, если он уже стоял у пользователя со своим паролем. false — пароль не подошёл; Apollo не ответил — исключение. */
   async submitCredentials(username: string, password: string): Promise<boolean> {
     if (this.phase !== 'needsCredentials' || this.starting) return false
+    // До входа: пока Apollo проверяет пароль, хост могут остановить или нажать «Войти» ещё раз.
+    this.starting = true
+    const gen = this.gen
     try {
       await this.d.apollo.login({ username, password })
-    } catch {
-      return false
+    } catch (e) {
+      if (gen === this.gen) this.starting = false
+      if (e instanceof ApolloError && e.kind === 'auth') return false
+      throw e
     }
+    if (gen !== this.gen) return true
     this.d.secrets.update((s) => {
       s.apollo = { username, password }
     })
-    this.starting = true
-    const gen = this.gen
     void this.configure(gen)
       .catch((e) => this.onStartError(e, 'unknown'))
-      .finally(() => (this.starting = false))
+      .finally(() => {
+        if (gen === this.gen) this.starting = false
+      })
     return true
   }
 
@@ -629,9 +678,12 @@ export class HostController extends EventEmitter {
     // Пока Streamly не допустил клиента, у него нет прав: прямое подключение Moonlight в обход приложения не пройдёт.
     await this.lockdownAll(false)
     this.check(gen)
+    await this.dropOrphans()
+    this.check(gen)
+    this.restoreTempPerms()
     // «Desktop», оставшийся от прошлого запуска (например, после сбоя), держал бы виртуальный монитор и настройки экранов.
     await this.d.apollo.closeApp().catch(() => false)
-    this.appOpen = false
+    this.appOpen = this.maybeOpen = false
     this.check(gen)
     this.kicked.clear()
     this.denyUntil.clear()
@@ -721,8 +773,7 @@ export class HostController extends EventEmitter {
       return
     }
     // Перезапуск Apollo оборвал бы запуск трансляции или сопряжение: откладываем до свободной минуты.
-    const busy = this.appOpen || !!this.activeLaunch || this.launchQueue.length > 0 || [...this.peers.values()].some((p) => p.pairing)
-    if (busy) {
+    if (this.appOpen || this.maybeOpen || this.joining()) {
       if (!this.pendingRestart) {
         this.pendingRestart = true
         this.emitState()
@@ -732,9 +783,21 @@ export class HostController extends EventEmitter {
     void this.reconfigure()
   }
 
+  /** Кто-то сопрягается, ждёт очереди на запуск или уже запускает Moonlight. */
+  private joining(): boolean {
+    if (this.activeLaunch || this.launchQueue.length) return true
+    const now = Date.now()
+    return [...this.peers.values()].some((p) => p.pairing || (p.admitted && p.status === 'connecting' && !!p.launchedAt && now - p.launchedAt < LAUNCH_WAIT_MS))
+  }
+
   /** Применяет изменённые настройки Apollo перезапуском (несколько секунд, игроки в это время не играют). */
-  private async reconfigure(): Promise<void> {
-    if (this.reconfiguring || this.phase !== 'running') return
+  private reconfigure(): Promise<void> {
+    this.reconfigureDone ??= this.doReconfigure().finally(() => (this.reconfigureDone = null))
+    return this.reconfigureDone
+  }
+
+  private async doReconfigure(): Promise<void> {
+    if (this.phase !== 'running') return
     const gen = this.gen
     this.reconfiguring = true
     const cfg = this.apolloConfig()
@@ -763,7 +826,11 @@ export class HostController extends EventEmitter {
     } finally {
       this.reconfiguring = false
       // Запуски, которые ждали, пока Apollo перезапускается.
-      if (this.phase === 'running') this.pumpLaunches()
+      if (this.phase === 'running') {
+        // Монитор мог смениться: игроки, которые остались на связи, получают новые условия до следующего запуска.
+        this.rebalance()
+        this.pumpLaunches()
+      }
     }
   }
 
@@ -810,6 +877,7 @@ export class HostController extends EventEmitter {
       this.log(`audio routing ${next ? 'on' : 'off'}`)
       this.emitState()
       this.broadcastAudio()
+      this.rebalance()
     }
   }
 
@@ -887,6 +955,11 @@ export class HostController extends EventEmitter {
   private async listen(gen: number): Promise<void> {
     // Слушаем только адреса в сетях Radmin и ZeroTier, а не все интерфейсы ПК.
     const [main, ...rest] = this.addresses()
+    // Radmin мог потерять адрес, пока Apollo настраивался. Без адреса ws слушал бы все интерфейсы ПК.
+    if (!main) {
+      this.setPhase('error', 'no_radmin')
+      throw new Error('no network address')
+    }
     const wss = await this.openServer(main).catch((e: NodeJS.ErrnoException) => {
       // EACCES: порт попал в диапазон, зарезервированный Windows (Hyper-V/WSL), — для пользователя это тоже «порт занят».
       if (gen === this.gen) this.setPhase('error', e.code === 'EADDRINUSE' || e.code === 'EACCES' ? 'port_busy' : 'unknown', `${e.code ?? ''} ${e.message}`.trim())
@@ -933,6 +1006,7 @@ export class HostController extends EventEmitter {
       if (e instanceof Cancelled) throw e
       // Поиск не обязателен: к хосту всегда можно подключиться по IP.
       this.log('discovery responder failed', e)
+      this.check(gen)
     }
 
     this.heartbeat = setInterval(() => {
@@ -957,6 +1031,9 @@ export class HostController extends EventEmitter {
     }, 5_000)
     this.pollTimer = setInterval(() => {
       if (this.polling) return
+      // Никого нет и ждать нечего: опрашиваем втрое реже.
+      const quiet = this.admittedCount === 0 && !this.appOpen && !this.maybeOpen && !this.pendingRestart && !this.pollFailures
+      if (quiet && ++this.pollTick % 3 !== 0) return
       this.polling = this.poll(gen).finally(() => (this.polling = null))
     }, this.d.pollMs ?? 2000)
   }
@@ -1011,7 +1088,7 @@ export class HostController extends EventEmitter {
     }
     // Звук хоста возвращается как было: Discord снова «по умолчанию», повтор колонок выключен.
     await this.updateAudio(false)
-    this.appOpen = false
+    this.appOpen = this.maybeOpen = false
     this.pendingRestart = false
     this.invite = null
     this.inputPaused = false
@@ -1026,7 +1103,9 @@ export class HostController extends EventEmitter {
     this.uplinkLower = 0
     this.uplinkUpper = null
     // Служба Apollo нужна только на время хостинга: после перезагрузки ПК она сама не запустится.
-    if (wasActive && this.serviceControl) await this.d.installer.stopService().catch(() => false)
+    // Запустили её и не дошли до «Хост работает» (ошибка, отмена) — тоже останавливаем.
+    if ((wasActive || this.serviceOurs) && this.serviceControl) await this.d.installer.stopService().catch(() => false)
+    this.serviceOurs = false
     this.starting = false
     this.setPhase('idle')
   }
@@ -1036,6 +1115,32 @@ export class HostController extends EventEmitter {
   private friend(deviceId: string): TrustedFriend | undefined {
     const friends = this.d.secrets.get().friends
     return Object.hasOwn(friends, deviceId) ? friends[deviceId] : undefined
+  }
+
+  /**
+   * Сопряжения Streamly, о которых хост больше не помнит (друга убрали из доверенных, когда Apollo был выключен):
+   * прав у них нет, но и места в Apollo им не нужно. Клиентов, добавленных в Apollo вручную, не трогаем.
+   */
+  private async dropOrphans(): Promise<void> {
+    const known = new Set(Object.values(this.d.secrets.get().friends).map((f) => f.apolloUuid))
+    try {
+      for (const c of await this.d.apollo.listClients()) {
+        if (!known.has(c.uuid) && OUR_CLIENT_RE.test(c.name)) await this.d.apollo.unpair(c.uuid)
+      }
+    } catch (e) {
+      this.log('orphan cleanup', e instanceof Error ? e.message : e)
+    }
+  }
+
+  /** Зритель и передача управления действуют один сеанс хостинга: в новом у друзей снова их обычные права. */
+  private restoreTempPerms(): void {
+    if (!Object.values(this.d.secrets.get().friends).some((f) => f.basePerms)) return
+    this.d.secrets.update((s) => {
+      for (const f of Object.values(s.friends)) {
+        if (f.basePerms) f.perms = f.basePerms
+        delete f.basePerms
+      }
+    })
   }
 
   /** Убирает права у всех клиентов Apollo, кроме допущенных сейчас. */
@@ -1179,22 +1284,23 @@ export class HostController extends EventEmitter {
   private async idleCheck(anyStreaming: boolean, gen: number): Promise<void> {
     if (anyStreaming) {
       this.lastStreamAt = Date.now()
+      this.maybeOpen = false
       if (!this.appOpen) {
         this.appOpen = true
         this.emitState()
       }
       return
     }
-    const launching = !!this.activeLaunch || this.launchQueue.length > 0
-    if (launching || gen !== this.gen) return
-    if (this.appOpen && Date.now() - this.lastStreamAt > (this.d.idleCloseMs ?? 12_000)) {
-      this.appOpen = false
-      this.log('all players left: closing Desktop in Apollo')
+    if (this.joining() || gen !== this.gen) return
+    // maybeOpen: Moonlight дошёл до Apollo, а поток так и не начался — виртуальный монитор всё равно мог появиться.
+    if ((this.appOpen || this.maybeOpen) && Date.now() - this.lastStreamAt > (this.d.idleCloseMs ?? 12_000)) {
+      this.log(this.appOpen ? 'all players left: closing Desktop in Apollo' : 'the launch did not turn into a stream: closing Desktop in Apollo')
+      this.appOpen = this.maybeOpen = false
       await this.d.apollo.closeApp().catch((e: unknown) => this.log('closeApp failed', e instanceof Error ? e.message : e))
       this.recomputeRouting()
       this.emitState()
     }
-    if (!this.appOpen && this.pendingRestart) void this.reconfigure()
+    if (!this.appOpen && !this.maybeOpen && this.pendingRestart) void this.reconfigure()
   }
 
   // ---------- Сигнализация ----------
@@ -1259,10 +1365,17 @@ export class HostController extends EventEmitter {
     }, 10_000)
   }
 
-  private async onClose(peer: Peer): Promise<void> {
-    if (!this.peers.delete(peer.id)) return
+  /** Забывает соединение: вместе с ним закрывается UDP-замер и место в очереди запусков. false — уже забыто. */
+  private dropPeer(peer: Peer): boolean {
+    if (!this.peers.delete(peer.id)) return false
     this.probe?.close(peer.probeToken)
+    this.padsSent.delete(peer.id)
     this.launchQueue = this.launchQueue.filter((id) => id !== peer.id)
+    return true
+  }
+
+  private async onClose(peer: Peer): Promise<void> {
+    if (!this.dropPeer(peer)) return
     this.pumpLaunches()
     if (peer.deviceId && peer.admitted) {
       const stillHere = [...this.peers.values()].some((p) => p.deviceId === peer.deviceId && p.admitted)
@@ -1437,9 +1550,22 @@ export class HostController extends EventEmitter {
         const chatChanged = peer.muteChat !== msg.muteChat
         peer.selfOff = selfOff
         peer.muteChat = msg.muteChat
-        const f = this.friend(peer.deviceId)
-        if (inputChanged && peer.admitted && f?.apolloUuid) await this.applyPerms(peer.deviceId, f.perms)
-        if (chatChanged && peer.admitted) await this.updateAudio()
+        this.emitState()
+        if (!peer.admitted || (!inputChanged && !chatChanged)) return
+        peer.prefsTodo = { input: inputChanged || !!peer.prefsTodo?.input, chat: chatChanged || !!peer.prefsTodo?.chat }
+        if (peer.prefsBusy) return
+        peer.prefsBusy = true
+        try {
+          while (peer.prefsTodo && peer.admitted) {
+            const todo: { input: boolean; chat: boolean } = peer.prefsTodo
+            peer.prefsTodo = undefined
+            const f = this.friend(peer.deviceId)
+            if (todo.input && f?.apolloUuid) await this.applyPerms(peer.deviceId, f.perms)
+            if (todo.chat) await this.updateAudio()
+          }
+        } finally {
+          peer.prefsBusy = false
+        }
         return this.emitState()
       }
       case 'inputRequest': {
@@ -1505,7 +1631,8 @@ export class HostController extends EventEmitter {
       case 'netCongestion':
         if (!peer.admitted) return
         if (msg.on) {
-          this.log(`congestion reported by ${peer.nickname} (upload ${this.upload?.mbps ?? '?'} Mbit/s)`)
+          // Повторы подряд в лог не пишем.
+          if (Date.now() - (peer.troubleAt ?? 0) > 10_000) this.log(`congestion reported by ${peer.nickname} (upload ${this.upload?.mbps ?? '?'} Mbit/s)`)
           this.onTrouble(peer)
         } else if (!peer.poorNetwork) peer.troubleAt = undefined
         return
@@ -1608,6 +1735,8 @@ export class HostController extends EventEmitter {
       const p = this.peers.get(id)
       if (!p?.admitted) continue
       this.activeLaunch = { peerId: id, since: Date.now() }
+      p.launchedAt = this.lastStreamAt = Date.now()
+      this.maybeOpen = true
       this.send(p, { t: 'launchGo' })
     }
   }
@@ -1657,7 +1786,20 @@ export class HostController extends EventEmitter {
     }
     this.kicked.delete(peer.deviceId)
     this.kicked.delete(`a:${peer.address}`)
+    if (decision !== 'spectate') this.restoreInput(peer.deviceId)
     await this.admit(peer, decision === 'trust', decision === 'spectate' ? NO_INPUT : undefined)
+  }
+
+  /** Хост нажал «Разрешить» (а не «Зрителем»): друг, который раньше был зрителем или отдал управление, снова может управлять. */
+  private restoreInput(deviceId: string): void {
+    const f = this.friend(deviceId)
+    if (!f || (!f.basePerms && !hasNoInput(f.perms))) return
+    this.d.secrets.update((s) => {
+      const ff = s.friends[deviceId]
+      if (ff.basePerms) ff.perms = ff.basePerms
+      delete ff.basePerms
+      if (hasNoInput(ff.perms)) ff.perms = { ...this.d.settings.get().host.defaultPerms }
+    })
   }
 
   /** Список клиентов Apollo с одной повторной попыткой: короткий сбой не должен превращаться в лишнее сопряжение. */
@@ -1683,7 +1825,7 @@ export class HostController extends EventEmitter {
       if (other !== peer && other.deviceId === deviceId) {
         replaced ||= other.admitted
         other.admitted = false
-        this.peers.delete(other.id)
+        this.dropPeer(other)
         other.ws.close()
       }
     }
@@ -1701,8 +1843,11 @@ export class HostController extends EventEmitter {
       }
       f.nickname = peer.nickname
       f.lastSeen = Date.now()
-      // «Пустить зрителем»: без клавиатуры, мыши и геймпада.
-      if (perms) f.perms = { ...perms }
+      // «Пустить зрителем»: без клавиатуры, мыши и геймпада (до конца сеанса хостинга).
+      if (perms) {
+        f.basePerms ??= { ...f.perms }
+        f.perms = { ...perms }
+      }
       if (grantTrust) {
         token = randomBytes(24).toString('base64url')
         f.trusted = true
@@ -1716,9 +1861,14 @@ export class HostController extends EventEmitter {
     const f = this.friend(deviceId)!
     // Хост решает, нужно ли сопряжение: знает ли Apollo этого клиента.
     let needsPair = true
+    // Apollo перезапускается с новыми настройками (несколько секунд): ждём, а не отказываем.
+    if (!resumed && this.reconfigureDone) await this.reconfigureDone
     if (f.apolloUuid) {
       const clients = await this.listClientsRetry()
-      if (!clients) {
+      if (!clients && resumed) {
+        // Возвращение после обрыва: трансляция идёт, рвать её из-за короткого сбоя Apollo нельзя. Права сверит опрос.
+        needsPair = false
+      } else if (!clients) {
         // Apollo не отвечает: не ломаем рабочее сопряжение, просим подключиться чуть позже.
         // Новое доверие так и не дошло до игрока: возвращаем как было, иначе токен в его руках устарел бы.
         if (token) {
@@ -1733,7 +1883,7 @@ export class HostController extends EventEmitter {
         this.emitState()
         return
       }
-      needsPair = !clients.some((c) => c.uuid === f.apolloUuid)
+      if (clients) needsPair = !clients.some((c) => c.uuid === f.apolloUuid)
       // Переподключение того же устройства: старый поток в Apollo обрываем, чтобы статус не остался «в игре» от него.
       // При возвращении после обрыва трансляция та же самая — её не трогаем.
       if (replaced && !needsPair && !resumed) await this.d.apollo.disconnect(f.apolloUuid).catch(() => undefined)
@@ -1749,7 +1899,8 @@ export class HostController extends EventEmitter {
     this.pushPads()
     const audio = this.audioView()
     this.send(peer, { t: 'audioState', chatControl: audio.chatControl, chatExcluded: audio.chatExcluded })
-    if (this.inputPaused) this.send(peer, { t: 'inputPaused', paused: true })
+    // Вернувшийся после обрыва мог пропустить «ввод возвращён».
+    if (this.inputPaused || resumed) this.send(peer, { t: 'inputPaused', paused: this.inputPaused })
     if (peer.muteChat) await this.updateAudio()
     this.emitState()
   }
@@ -1774,6 +1925,7 @@ export class HostController extends EventEmitter {
 
   private async pairInner(peer: Peer, gen: number): Promise<void> {
     const deviceId = peer.deviceId!
+    if (this.reconfigureDone) await this.reconfigureDone
     // Имя клиента в Apollo задаёт хост: уникальный суффикс не позволит спутать его с другим другом.
     const name = `${peer.nickname} · Streamly-${randomBytes(3).toString('hex')}`
     const pin = String(randomInt(0, 10000)).padStart(4, '0')
@@ -1796,6 +1948,7 @@ export class HostController extends EventEmitter {
     const spawned = new Promise<boolean>((resolve) => {
       peer.pairSpawned = () => resolve(true)
       onClose = () => resolve(false)
+      if (!this.peers.has(peer.id)) return resolve(false)
       peer.ws.once('close', onClose)
       spawnTimer = setTimeout(() => resolve(false), 15_000)
     })
@@ -1850,14 +2003,20 @@ export class HostController extends EventEmitter {
 
   // ---------- Действия хоста ----------
 
-  /** Меняет только переданные права (быстрые переключения разных пунктов не затирают друг друга). */
-  async setPerms(deviceId: string, patch: Partial<InputPerms>): Promise<void> {
+  /**
+   * Меняет только переданные права (быстрые переключения разных пунктов не затирают друг друга).
+   * temporary — до конца сеанса хостинга (зритель, передача управления): обычные права друга запоминаются.
+   */
+  async setPerms(deviceId: string, patch: Partial<InputPerms>, temporary = false): Promise<void> {
     const cur = this.friend(deviceId)?.perms
     if (!cur) return
     const pick = (k: keyof InputPerms): boolean => (typeof patch[k] === 'boolean' ? (patch[k] as boolean) : cur[k])
     const clean: InputPerms = { keyboard: pick('keyboard'), mouse: pick('mouse'), gamepad: pick('gamepad') }
     this.d.secrets.update((s) => {
-      s.friends[deviceId].perms = clean
+      const f = s.friends[deviceId]
+      if (temporary) f.basePerms ??= { ...cur }
+      else delete f.basePerms
+      f.perms = clean
     })
     const peer = [...this.peers.values()].find((p) => p.deviceId === deviceId && p.admitted)
     if (!peer && this.graces.has(deviceId)) await this.applyPerms(deviceId, clean)
@@ -1883,7 +2042,7 @@ export class HostController extends EventEmitter {
     if (grant) {
       const patch: Partial<InputPerms> = {}
       for (const k of ['keyboard', 'mouse', 'gamepad'] as const) if (req[k]) patch[k] = true
-      await this.setPerms(deviceId, patch)
+      await this.setPerms(deviceId, patch, !!this.friend(deviceId)?.basePerms)
       this.send(peer, { t: 'inputRequestResult', granted: true })
     } else {
       peer.inputRequestBlockedUntil = Date.now() + 30_000
@@ -1927,13 +2086,15 @@ export class HostController extends EventEmitter {
     const ids = new Set([...this.peers.values()].filter((p) => p.admitted && p.deviceId).map((p) => p.deviceId!))
     for (const id of this.graces.keys()) ids.add(id)
     // Сначала забираем у остальных, потом выдаём: два игрока не управляют одновременно ни на миг.
-    for (const id of ids) if (id !== deviceId) await this.setPerms(id, NO_INPUT)
-    await this.setPerms(deviceId, ALL_INPUT)
+    for (const id of ids) if (id !== deviceId) await this.setPerms(id, NO_INPUT, true)
+    await this.setPerms(deviceId, ALL_INPUT, true)
   }
 
-  /** Зритель: без ввода; выключение возвращает права по умолчанию из настроек. */
+  /** Зритель: без ввода (до конца сеанса хостинга); выключение возвращает прежние права, а если их нет — права по умолчанию. */
   async setSpectator(deviceId: string, on: boolean): Promise<void> {
-    await this.setPerms(deviceId, on ? NO_INPUT : this.d.settings.get().host.defaultPerms)
+    if (on) return this.setPerms(deviceId, NO_INPUT, true)
+    const base = this.friend(deviceId)?.basePerms
+    await this.setPerms(deviceId, base && !hasNoInput(base) ? base : this.d.settings.get().host.defaultPerms)
   }
 
   /**
@@ -2059,7 +2220,8 @@ export class HostController extends EventEmitter {
     if (this.phase !== 'running') return
     const policy = this.policy()
     // Режим трансляции тоже сообщаем сразу: игроки с «Как у хоста» подстроятся при следующем запуске потока.
-    const sig = `${policy.maxBitrateKbps}/${policy.mode}/${policy.fecPercent}`
+    // Остальное (монитор хоста, звук, кодировщик) — тоже: игрок, оставшийся на связи, запустит трансляцию с новыми условиями.
+    const sig = JSON.stringify(policy)
     if (sig === this.lastPolicySig) return
     const first = this.lastPolicySig === ''
     const capChanged = policy.maxBitrateKbps !== this.lastCap
@@ -2067,7 +2229,7 @@ export class HostController extends EventEmitter {
     this.lastPolicySig = sig
     if (first) return
     if (capChanged) this.log(`bitrate cap per player: ${policy.maxBitrateKbps} kbps`)
-    else this.log(`stream mode: ${policy.mode}, fec ${policy.fecPercent}%`)
+    else this.log(`stream policy: ${policy.mode}, fec ${policy.fecPercent}%, ${policy.hostWidth}x${policy.hostHeight}@${policy.hostFps}`)
     for (const p of this.peers.values()) if (p.admitted && p !== except) this.send(p, { t: 'policyUpdate', policy })
   }
 
@@ -2158,6 +2320,8 @@ export class HostController extends EventEmitter {
     }
     const h = this.d.settings.get().host
     add('audio', h.keepHostAudio ? 'ok' : 'warn', 'hostAudio')
+    // Без ответов поиска друзья не видят хост в списке, а канал меряется грубее (подключиться по адресу можно).
+    if (hosting) add('discovery', this.discovery ? 'ok' : 'warn', 'discovery')
     if (hosting) {
       const audio = this.audioView()
       const hint = audio.error
@@ -2183,15 +2347,15 @@ export class HostController extends EventEmitter {
     const g = this.endGrace(deviceId)
     if (g) this.kicked.add(`a:${g.address}`)
     // Ссылку-приглашение выгнанный тоже знает: она меняется, а с его адреса без подтверждения больше не пускаем.
-    this.invite = null
+    // Убрали из доверенных того, кого сейчас нет, — ссылка у остальных друзей продолжает работать.
+    if (g || [...this.peers.values()].some((p) => p.deviceId === deviceId)) this.invite = null
     for (const p of [...this.peers.values()]) {
       if (p.deviceId !== deviceId) continue
       this.kicked.add(`a:${p.address}`)
       this.send(p, { t: 'kicked' })
       p.admitted = false
       p.ws.close()
-      this.peers.delete(p.id)
-      this.launchQueue = this.launchQueue.filter((id) => id !== p.id)
+      this.dropPeer(p)
     }
     this.pumpLaunches()
     await this.applyPerms(deviceId, null)

@@ -70,7 +70,12 @@ export class DiscoveryResponder {
         if (this.onProbe && isProbePacket(msg)) return this.onProbe(msg, rinfo)
         if (msg.length > 64 || msg.toString() !== DISCOVERY_MAGIC) return
         const reply: DiscoveryReply = { magic: DISCOVERY_REPLY, port: SIGNALING_PORT, ...this.info() }
-        s.send(JSON.stringify(reply), rinfo.port, rinfo.address)
+        // Порт отправителя 0 (поддельный пакет) — исключение в send: не отвечаем и не засоряем лог.
+        try {
+          s.send(JSON.stringify(reply), rinfo.port, rinfo.address)
+        } catch {
+          /* не ответили */
+        }
       })
       s.once('error', reject)
       s.bind(this.port, () => {

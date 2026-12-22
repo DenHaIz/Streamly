@@ -21,11 +21,18 @@ export function probePort(host: string, port: number, timeoutMs = 2500): Promise
   })
 }
 
+/**
+ * Задержки из вывода ping. Ни слова, ни единицы не читаем: ping пишет в кодировке консоли, и «мс» приходит
+ * нечитаемым (до 0.7.2 на русской Windows задержка не определялась никогда). Число перед TTL есть в любом языке.
+ */
+export function parsePing(stdout: string): number[] {
+  return [...stdout.matchAll(/[=<]\s*(\d+)[^\d\r\n]{0,12}TTL=/gi)].map((m) => Number(m[1]))
+}
+
 /** Средняя задержка по ping (мс) или undefined, если ответа нет (ICMP часто закрыт файрволом Windows). */
 export async function pingHost(host: string): Promise<number | undefined> {
   const res = await run('ping', ['-n', '3', '-w', '1500', host], 10_000)
-  // «время=12мс», «time=12ms», «time<1ms» — вывод зависит от языка Windows.
-  const times = [...res.stdout.matchAll(/[=<]\s*(\d+)\s*(?:ms|мс)/gi)].map((m) => Number(m[1]))
+  const times = parsePing(res.stdout)
   if (!times.length) return undefined
   return Math.round(times.reduce((a, b) => a + b, 0) / times.length)
 }

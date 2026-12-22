@@ -248,8 +248,8 @@ export class SettingsService extends EventEmitter {
   }
 
   /**
-   * Частичное обновление. hostQuality — словарь по адресам: новые адреса добавляются,
-   * null удаляет запись (deepMerge сам новые ключи не добавляет).
+   * Частичное обновление. hostQuality (по адресам) и stream.padMappings (по GUID геймпада) — словари:
+   * новые ключи добавляются, null (для раскладки — пустая строка) удаляет запись. deepMerge сам новые ключи не добавляет.
    */
   update(patch: DeepPartial<Settings>): Settings {
     const cur = this.file.get()
@@ -262,6 +262,12 @@ export class SettingsService extends EventEmitter {
         else hq[addr] = { ...(cur.hostQuality[addr] ?? {}), ...p }
       }
       merged.hostQuality = hq as Record<string, QualityProfile>
+    }
+    const pads = (patch.stream as { padMappings?: unknown } | undefined)?.padMappings
+    if (pads && typeof pads === 'object') {
+      // Новые — первыми: предел на число раскладок не должен отбросить ту, что сохраняют сейчас.
+      const all = { ...(pads as Record<string, string>), ...cur.stream.padMappings, ...(pads as Record<string, string>) }
+      merged.stream = { ...merged.stream, padMappings: all }
     }
     const next = normalizeSettings(merged)
     this.file.set(next)
@@ -296,6 +302,8 @@ export interface TrustedFriend {
   apolloUuid?: string
   apolloName?: string
   perms: InputPerms
+  /** Обычные права, пока perms изменены на один сеанс хостинга (зритель, передача управления). */
+  basePerms?: InputPerms
   trusted: boolean
   addedAt: number
   lastSeen?: number

@@ -122,14 +122,17 @@ export class Helper extends EventEmitter {
     createInterface({ input: proc.stdout! }).on('line', (line) => this.onLine(line))
     proc.stderr?.on('data', (d: Buffer) => this.log(`[helper] stderr ${d.toString().trim()}`))
     proc.stdin?.on('error', () => undefined)
-    proc.on('exit', (code) => {
+    let gone = false
+    const onGone = (why: string): void => {
+      if (gone) return
+      gone = true
       if (this.proc === proc) this.proc = null
       for (const [id, p] of this.pending) {
         clearTimeout(p.timer)
-        p.reject(new Error(`helper exited (${code})`))
+        p.reject(new Error(`helper exited (${why})`))
         this.pending.delete(id)
       }
-      this.log(`[helper] exited with ${code}`)
+      this.log(`[helper] exited with ${why}`)
       // Проработал больше двух минут — значит, это не падение при старте: счётчик с нуля.
       this.crashes = Date.now() - this.lastStart > 120_000 ? 0 : this.crashes + 1
       // Маршрутизация звука должна пережить падение помощника, но без бесконечного цикла перезапусков.
@@ -137,8 +140,13 @@ export class Helper extends EventEmitter {
       if (this.routerOptions?.enabled) setTimeout(() => void this.router(this.routerOptions!).catch(() => undefined), delay)
       // Горячие клавиши тоже должны пережить падение помощника.
       if (this.hotkeyCombos.length) this.retryHotkeys(delay)
+    }
+    proc.on('exit', (code) => onGone(String(code)))
+    proc.on('error', (e) => {
+      this.log('[helper] spawn failed', e)
+      // Не запустился (антивирус, нет файла): события exit не будет, ждущие вызовы отпускаем сразу.
+      if (proc.pid === undefined) onGone('spawn failed')
     })
-    proc.on('error', (e) => this.log('[helper] spawn failed', e))
     return proc
   }
 

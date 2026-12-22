@@ -13,6 +13,7 @@ import {
   screen,
   shell,
   Tray,
+  type Display,
   type IpcMainInvokeEvent,
   type MenuItemConstructorOptions,
   type NativeImage
@@ -28,7 +29,8 @@ import type { ChannelReport, ClientState, DeepPartial, DisplayMode, HostDisplay,
 import { comboOf } from '@shared/hotkeys'
 import { parseInviteLink } from '@shared/protocol'
 import { SecretsService, SettingsService } from './settings'
-import { JsonFile, type Cipher } from './store'
+import { physicalSize } from './display'
+import { JsonFile, storeLog, type Cipher } from './store'
 import { Helper, internetAdapter, type Rect, type WindowInfo } from './services/helper/helper'
 import { ApolloApi } from './services/apollo/api'
 import { ApolloInstaller } from './services/apollo/installer'
@@ -142,6 +144,8 @@ function localInvite(inv: Invite): Invite {
   return { ...inv, address: best, ...(alt.length ? { alt } : {}) }
 }
 let quitting = false
+/** Streamly запустили снова, пока он закрывался. */
+let relaunch = false
 let tray: Tray | null = null
 /** Запуск из автозагрузки Windows: окно не показываем, Streamly ждёт в трее. */
 const startHidden = process.argv.includes('--hidden')
@@ -268,6 +272,7 @@ function createWindow(settings: Settings): void {
     if (!startHidden) win?.show()
   })
   lockDown(win)
+  reviveRenderer(win)
   loadRenderer(win)
   // Окно действительно закрыто (не спрятано в трей): выходим. Скрытое меню Alt+Q иначе держало бы
   // Streamly живым без окна — ни «Открыть», ни повторный запуск ничего бы не показали.
@@ -302,6 +307,7 @@ function createOverlay(): BrowserWindow {
   // Уровень выше полноэкранных окон: меню видно поверх Moonlight.
   o.setAlwaysOnTop(true, 'screen-saver')
   lockDown(o)
+  reviveRenderer(o, 'overlay')
   loadRenderer(o, 'overlay')
   // Alt+F4 в меню без помощника (он сам отключает от трансляции): меню прячется, а не закрывается насовсем.
   o.on('close', (e) => {
@@ -340,13 +346,32 @@ function createTopWindow(hash: string, opts: { focusable: boolean }): BrowserWin
   })
   w.setAlwaysOnTop(true, 'screen-saver')
   lockDown(w)
+  reviveRenderer(w, hash)
   loadRenderer(w, hash)
   return w
 }
 
-void app.whenReady().then(() => {
+/** Разрешение монитора в пикселях и его частота. */
+const displayMode = (d: Display): { width: number; height: number; fps: number } => ({ ...physicalSize(d.size, d.scaleFactor), fps: Math.round(d.displayFrequency || 60) })
+
+/** Интерфейс окна упал (память, драйвер видеокарты): загружаем его заново, иначе окно осталось бы пустым до перезапуска. */
+function reviveRenderer(w: BrowserWindow, hash?: string): void {
+  let last = 0
+  w.webContents.on('render-process-gone', (_e, d) => {
+    log(`[ui] renderer crashed (${hash ?? 'main'}): ${d.reason} ${d.exitCode}`)
+    if (quitting || w.isDestroyed() || d.reason === 'clean-exit') return
+    // Пустое окно поверх игры только мешало бы.
+    if (hash) w.hide()
+    if (Date.now() - last < 10_000) return
+    last = Date.now()
+    setTimeout(() => !w.isDestroyed() && !quitting && loadRenderer(w, hash), 500)
+  })
+}
+
+const started = app.whenReady().then(() => {
   const dataDir = app.getPath('userData')
   initLog(dataDir)
+  storeLog.write = log
   log(`[net] ${JSON.stringify(net)}`)
   const cipher: Cipher | undefined = safeStorage.isEncryptionAvailable()
     ? { encrypt: (t) => safeStorage.encryptString(t), decrypt: (b) => safeStorage.decryptString(b) }
@@ -374,10 +399,7 @@ void app.whenReady().then(() => {
     links: () => net.links,
     appVersion,
     extraAllowed: EXTRA_ALLOWED,
-    displayMode: () => {
-      const d = screen.getPrimaryDisplay()
-      return { width: Math.round(d.size.width * d.scaleFactor), height: Math.round(d.size.height * d.scaleFactor), fps: Math.round(d.displayFrequency || 60) }
-    },
+    displayMode: () => displayMode(screen.getPrimaryDisplay()),
     portOpen: async (h, p) => (await probePort(h, p, 1500)) === 'open',
     audio: helper,
     gpus: async () => (helper.available ? helper.gpus() : []),
@@ -404,9 +426,10 @@ void app.whenReady().then(() => {
     secrets,
     moonlight,
     appVersion,
+    // Трансляция откроется на мониторе, выбранном в меню Alt+Q: разрешение и частота — его.
     nativeResolution: () => {
-      const d = screen.getPrimaryDisplay()
-      return { width: Math.round(d.size.width * d.scaleFactor), height: Math.round(d.size.height * d.scaleFactor), fps: Math.round(d.displayFrequency || 60) }
+      const want = settings.get().stream.streamScreen
+      return displayMode((want && screen.getAllDisplays().find((d) => String(d.id) === want)) || screen.getPrimaryDisplay())
     },
     probe: (targets, onFound) => probeHosts({ links: net.links, targets, onFound }),
     // ARP — в сетях с broadcast (Radmin, ZeroTier); в NetBird и Tailscale — участники по данным их программ (только включённые сети).
@@ -518,7 +541,11 @@ void app.whenReady().then(() => {
       .then((found) => {
         if (found === 0 && attempt < 30) volumeTimer = setTimeout(() => applyVolume(attempt + 1), 1500)
       })
-      .catch((e: unknown) => log('[helper] volume failed', e instanceof Error ? e.message : e))
+      .catch((e: unknown) => {
+        log('[helper] volume failed', e instanceof Error ? e.message : e)
+        // Помощник занят или перезапускается: иначе сохранённая громкость к этой трансляции не применилась бы.
+        if (attempt < 30 && !volumeTimer) volumeTimer = setTimeout(() => applyVolume(attempt + 1), 3000)
+      })
   }
   // ---------- Геймпады глазами Moonlight (его SDL3 и база раскладок) ----------
   const sdlPath = join(vendorDir, 'moonlight', 'SDL3.dll')
@@ -578,7 +605,8 @@ void app.whenReady().then(() => {
     void helper
       .raise(hwnd, activate)
       .then((ok) => {
-        if (w.isDestroyed() || !activate) return
+        // Меню могли закрыть, пока помощник был занят.
+        if (w.isDestroyed() || !activate || !w.isVisible()) return
         w.focus()
         w.webContents.focus()
         if (!ok) log('[overlay] Windows did not let the window come to the front')
@@ -640,10 +668,18 @@ void app.whenReady().then(() => {
     o.setBounds(bounds)
     if (JSON.stringify(o.getBounds()) !== JSON.stringify(bounds)) o.setBounds(bounds)
   }
+  /** Меню открывается (ждём помощника до полсекунды): null — не открывается или открытие отменили. */
+  let overlayOpening: object | null = null
   const showOverlay = async (): Promise<void> => {
     const pid = client.streamPid
     if (!pid) return
-    windowInfo = await quickInfo(pid)
+    const mine = (overlayOpening = {})
+    const info = await quickInfo(pid)
+    if (overlayOpening !== mine) return
+    overlayOpening = null
+    // Трансляция закончилась, пока ждали: меню поверх рабочего стола не нужно.
+    if (client.streamPid !== pid) return
+    windowInfo = info
     overlay ??= createOverlay()
     const o = overlay
     placeOverlay(o)
@@ -745,6 +781,7 @@ void app.whenReady().then(() => {
     }
   }
   const hideOverlay = (backToGame: boolean): void => {
+    overlayOpening = null
     const o = overlay
     if (!o || o.isDestroyed() || !o.isVisible()) return
     o.webContents.send(EVENT_CHANNEL, 'overlay', overlayPayload(false))
@@ -756,6 +793,7 @@ void app.whenReady().then(() => {
   onOverlayClose = () => hideOverlay(true)
   const toggleOverlay = (): void => {
     if (overlay?.isVisible()) hideOverlay(true)
+    else if (overlayOpening) overlayOpening = null
     else void showOverlay().catch((e: unknown) => log('[overlay] show failed', e))
   }
   client.on('state', (s: ClientState) => {
@@ -1548,6 +1586,11 @@ void app.whenReady().then(() => {
   })
 
   app.on('second-instance', (_e, argv) => {
+    // Streamly ещё закрывается (до 8 с): запустится снова, как только закроется.
+    if (quitting) {
+      relaunch = true
+      return
+    }
     showWindow()
     const inv = parseInviteLink(argv.join(' '))
     if (inv) broadcast('invite', localInvite(inv))
@@ -1563,9 +1606,16 @@ void app.whenReady().then(() => {
     void Promise.race([Promise.all([host.stop(), client.shutdown()]), new Promise((r) => setTimeout(r, 8000))]).finally(() => {
       // Помощник возвращает маршрутизацию звука и выходит, когда закрывается его ввод.
       helper.stop()
+      if (relaunch) app.relaunch()
       app.exit(0)
     })
   })
+})
+started.catch((e: unknown) => {
+  // Без окна и значка в трее процесс остался бы невидимым и не дал бы запустить Streamly снова.
+  log('startup failed', e)
+  dialog.showErrorBox('Streamly', `${app.getLocale().startsWith('ru') ? 'Streamly не удалось запустить' : 'Streamly could not start'}:\n${e instanceof Error ? e.message : String(e)}`)
+  app.exit(1)
 })
 
 // Окно может быть только спрятано в трей: выходим лишь по явному «Выход» или когда окно реально закрыто.

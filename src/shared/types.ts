@@ -278,6 +278,8 @@ export interface UpdateState {
   version?: string
   /** Что нового (текст из релиза). */
   notes?: string
+  /** Streamly закрывается, чтобы поставить обновление. */
+  installing?: boolean
   /** Загрузка, 0–100. */
   percent?: number
   /** Скорость загрузки, байт/с. */

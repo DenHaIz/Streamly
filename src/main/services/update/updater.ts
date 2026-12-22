@@ -73,6 +73,8 @@ export class UpdateService extends EventEmitter {
   /** Проверку запустил пользователь: ошибки показываем, а не только пишем в лог. */
   private manual = false
   private lastError = ''
+  /** «Перезапустить и обновить» уже нажато: второе нажатие запустило бы установщик ещё раз. */
+  private installing = false
 
   constructor(private readonly d: UpdateDeps) {
     super()
@@ -143,7 +145,14 @@ export class UpdateService extends EventEmitter {
     const b = this.d.backend
     if (!b) return Promise.resolve(this.state)
     if (this.state.status === 'downloading' || this.state.status === 'ready') return Promise.resolve(this.state)
-    if (this.checking) return this.checking
+    if (this.checking) {
+      // Идёт фоновая проверка, а пользователь нажал «Проверить»: показываем ход и ошибки этой же проверки.
+      if (manual && !this.manual) {
+        this.manual = true
+        if (this.state.status !== 'available') this.set({ status: 'checking', error: undefined })
+      }
+      return this.checking
+    }
     this.manual = manual
     if (manual) this.set({ status: 'checking', error: undefined })
     this.checking = b
@@ -178,7 +187,10 @@ export class UpdateService extends EventEmitter {
   /** Закрыть Streamly и поставить обновление (тихо, в ту же папку) с автозапуском после установки. */
   async install(): Promise<void> {
     const b = this.d.backend
-    if (!b || this.state.status !== 'ready') return
+    if (!b || this.state.status !== 'ready' || this.installing) return
+    this.installing = true
+    // Остановка хостинга и трансляции занимает до 8 с: кнопка показывает, что закрытие идёт.
+    this.set({ installing: true })
     this.d.log?.(`[update] installing ${this.state.version}`)
     await this.d.beforeInstall().catch((e: unknown) => this.d.log?.('[update] cleanup before install failed', e))
     b.quitAndInstall(true, true)

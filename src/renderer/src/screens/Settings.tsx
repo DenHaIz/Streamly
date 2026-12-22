@@ -58,7 +58,7 @@ import { api } from '@/lib/bridge'
 import { PixelLogo } from '@/components/PixelLogo'
 import { EncoderCustomPanel } from '@/components/EncoderCustomPanel'
 import { UpdatePanel } from '@/components/Update'
-import { HotkeysCard } from '@/components/Hotkeys'
+import { HotkeysCard, showKey } from '@/components/Hotkeys'
 import { PadsCard } from '@/components/Pads'
 import { ChannelCheckModal } from '@/components/ChannelCheck'
 import { useVolume } from '@/components/StreamControls'
@@ -357,8 +357,8 @@ function StreamTab() {
         </Row>
         <Row title={t('settings.overlayKey')} tip={t('settings.overlayKeyTip')}>
           <span className="kbd-group">
-            {keys.clientMenu && <kbd className="kbd">{keys.clientMenu}</kbd>}
-            {keys.clientMenuAlt && <kbd className="kbd">{keys.clientMenuAlt}</kbd>}
+            {keys.clientMenu && <kbd className="kbd">{showKey(keys.clientMenu)}</kbd>}
+            {keys.clientMenuAlt && <kbd className="kbd">{showKey(keys.clientMenuAlt)}</kbd>}
             {!keys.clientMenu && !keys.clientMenuAlt && <span className="faint">{t('hotkeys.off')}</span>}
           </span>
         </Row>

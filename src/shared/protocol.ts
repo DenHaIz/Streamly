@@ -85,6 +85,7 @@ export type HostMessage =
   | { t: 'probeStepEnd'; id: number; sent: number; kbps: number }
 
 export type PairFailReason = 'client_timeout' | 'no_request' | 'apollo_error'
+const PAIR_FAIL_REASONS: PairFailReason[] = ['client_timeout', 'no_request', 'apollo_error']
 
 export interface DiscoveryReply {
   magic: typeof DISCOVERY_REPLY
@@ -255,6 +256,7 @@ export function parseHostMessage(raw: unknown): HostMessage | null {
       break
     case 'pairResult':
       if (typeof m.ok !== 'boolean') return null
+      if (m.reason !== undefined && !PAIR_FAIL_REASONS.includes(m.reason as PairFailReason)) delete m.reason
       break
     case 'sessionState':
       if (typeof m.streaming !== 'boolean') return null
@@ -275,15 +277,18 @@ export function parseHostMessage(raw: unknown): HostMessage | null {
   return m as unknown as HostMessage
 }
 
+/** Число мест из ответа поиска: целое в разумных пределах. */
+const slots = (v: unknown, dflt: number): number => (int(v, 0, 16) ? (v as number) : dflt)
+
 export function parseDiscoveryReply(raw: Uint8Array | string): DiscoveryReply | null {
   try {
     const obj = JSON.parse(typeof raw === 'string' ? raw : new TextDecoder().decode(raw)) as Partial<DiscoveryReply>
     if (obj.magic !== DISCOVERY_REPLY || !str(obj.hostName) || typeof obj.port !== 'number') return null
     return {
       magic: DISCOVERY_REPLY,
-      hostName: obj.hostName,
-      slotsUsed: Number(obj.slotsUsed) || 0,
-      maxSlots: Number(obj.maxSlots) || 4,
+      hostName: sanitizeNickname(obj.hostName),
+      slotsUsed: slots(obj.slotsUsed, 0),
+      maxSlots: slots(obj.maxSlots, 4),
       port: obj.port,
       ...(typeof obj.runId === 'string' && /^[A-Za-z0-9_-]{8,32}$/.test(obj.runId) ? { runId: obj.runId } : {})
     }
@@ -313,7 +318,7 @@ export function sanitizeNickname(name: string): string {
 
 const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/
 
-const validIp = (a: string): boolean => {
+export const validIp = (a: string): boolean => {
   const ip = IPV4.exec(a)
   return !!ip && ip.slice(1).every((n) => Number(n) <= 255)
 }

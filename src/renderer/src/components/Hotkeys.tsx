@@ -3,7 +3,7 @@ import { Keyboard, RotateCcw } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { DEFAULT_HOTKEYS, type HotkeyName } from '@shared/types'
-import { acceleratorFromEvent, isAccelerator } from '@shared/hotkeys'
+import { acceleratorFromEvent, isAccelerator, isReserved } from '@shared/hotkeys'
 import { useApp } from '@/store/app'
 import { api } from '@/lib/bridge'
 
@@ -55,9 +55,9 @@ function HotkeyInput({ name, value, onChange }: { name: HotkeyName; value: strin
       const acc = acceleratorFromEvent(e)
       // Только модификатор (ждём основную клавишу) или клавиша, которую назначить нельзя.
       if (!acc) return
-      if (!isAccelerator(acc, name === 'clientLeave')) return setError(t('hotkeys.invalid', { key: acc }))
+      if (!isAccelerator(acc, name === 'clientLeave')) return setError(t(isReserved(acc) ? 'hotkeys.reserved' : 'hotkeys.invalid', { key: showKey(acc) }))
       const other = ORDER.find((k) => k !== name && all[k] === acc)
-      if (other) return setError(t('hotkeys.duplicate', { key: acc, what: t(`hotkeys.names.${other}`) }))
+      if (other) return setError(t('hotkeys.duplicate', { key: showKey(acc), what: t(`hotkeys.names.${other}`) }))
       setError(null)
       setRecording(false)
       onChange(acc)

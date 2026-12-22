@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { closeSync, copyFileSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from 'node:fs'
 import { dirname } from 'node:path'
 
 export interface Cipher {
@@ -6,12 +6,33 @@ export interface Cipher {
   decrypt(data: Buffer): string
 }
 
+/** Куда сообщать о проблемах с файлами (в приложении — журнал). */
+export const storeLog: { write: (msg: string, err?: unknown) => void } = { write: () => undefined }
+
+/** Файл ненадолго занят антивирусом, резервным копированием или индексатором. */
+const isBusy = (e: unknown): boolean => ['EPERM', 'EBUSY', 'EACCES'].includes((e as NodeJS.ErrnoException)?.code ?? '')
+
+/** Короткое ожидание: чтение и запись настроек синхронные. */
+function pause(ms: number): void {
+  const until = Date.now() + ms
+  while (Date.now() < until) {
+    /* ждём */
+  }
+}
+
+/** Повтор после сбоя записи (нет места, файл занят). */
+const RETRY_SAVE_MS = 10_000
+
 /**
  * Простое JSON-хранилище в файле. Запись атомарная (через временный файл).
  * Если передан cipher, файл шифруется (в Electron это safeStorage/DPAPI).
+ * Сбой записи не роняет приложение: данные остаются в памяти, запись повторяется позже.
  */
 export class JsonFile<T extends object> {
   private data: T
+  /** Файл есть, но прочитать его не дали: без копии поверх него не пишем. */
+  private unread = false
+  private retry: NodeJS.Timeout | null = null
 
   constructor(
     private readonly path: string,
@@ -38,8 +59,22 @@ export class JsonFile<T extends object> {
 
   private load(): T {
     if (!existsSync(this.path)) return this.defaults()
+    let raw: Buffer | undefined
+    for (let i = 0; !raw; i++) {
+      try {
+        raw = readFileSync(this.path)
+      } catch (e) {
+        // Занятый файл — не повреждённый: ждём (до ~1,5 с), а не начинаем с чистых настроек.
+        if (isBusy(e) && i < 15) {
+          pause(100)
+          continue
+        }
+        storeLog.write(`[store] cannot read ${this.path}`, e)
+        this.unread = true
+        return this.defaults()
+      }
+    }
     try {
-      const raw = readFileSync(this.path)
       const text = this.cipher ? this.cipher.decrypt(raw) : raw.toString('utf8')
       const parsed = JSON.parse(text) as unknown
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not an object')
@@ -56,22 +91,42 @@ export class JsonFile<T extends object> {
   }
 
   private save(): void {
+    if (this.retry) clearTimeout(this.retry)
+    this.retry = null
+    try {
+      this.write()
+    } catch (e) {
+      storeLog.write(`[store] cannot save ${this.path}`, e)
+      this.retry = setTimeout(() => this.save(), RETRY_SAVE_MS)
+      this.retry.unref?.()
+    }
+  }
+
+  private write(): void {
+    if (this.unread) {
+      copyFileSync(this.path, `${this.path}.backup-${Date.now()}`)
+      this.unread = false
+    }
     mkdirSync(dirname(this.path), { recursive: true })
     const text = JSON.stringify(this.data, null, 2)
     const tmp = `${this.path}.tmp`
-    writeFileSync(tmp, this.cipher ? this.cipher.encrypt(text) : text)
+    // fsync до переименования: после отключения питания файл не окажется пустым.
+    const fd = openSync(tmp, 'w')
+    try {
+      const buf = this.cipher ? this.cipher.encrypt(text) : Buffer.from(text, 'utf8')
+      for (let at = 0; at < buf.length; ) at += writeSync(fd, buf, at)
+      fsyncSync(fd)
+    } finally {
+      closeSync(fd)
+    }
     // Антивирус может ненадолго держать файл: несколько попыток переименования.
     for (let i = 0; ; i++) {
       try {
         renameSync(tmp, this.path)
         return
       } catch (e) {
-        const code = (e as NodeJS.ErrnoException).code
-        if (i >= 4 || (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES')) throw e
-        const until = Date.now() + 50 * (i + 1)
-        while (Date.now() < until) {
-          /* короткое ожидание: запись настроек синхронная */
-        }
+        if (i >= 4 || !isBusy(e)) throw e
+        pause(50 * (i + 1))
       }
     }
   }

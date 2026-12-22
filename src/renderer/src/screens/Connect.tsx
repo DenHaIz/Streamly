@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { Activity, ArrowRight, Check, Clock, MonitorPlay, PlugZap, RefreshCw, Search, TriangleAlert, Unplug, X, Stethoscope } from 'lucide-react'
+import { Activity, ArrowRight, Check, Clock, MonitorPlay, PlugZap, RefreshCw, Search, Unplug, X, Stethoscope } from 'lucide-react'
 import { ChannelCheckModal } from '@/components/ChannelCheck'
 import { useEffect, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -8,6 +8,7 @@ import { useApp } from '@/store/app'
 import { api } from '@/lib/bridge'
 import { Avatar, Button, riseIn, softSpring, spring, stagger } from '@/components/ui'
 import { RadminHelp } from '@/components/RadminBadge'
+import { showKey } from '@/components/Hotkeys'
 import { ErrorCard } from '@/components/ErrorCard'
 import { StreamControls, StreamStats } from '@/components/StreamControls'
 
@@ -134,7 +135,7 @@ function HostList() {
       <motion.form className="card card-pad manual" onSubmit={submit} variants={riseIn} initial="hidden" animate="show">
         <label className="field" style={{ flex: 1 }}>
           <span className="field-label">{t('connect.manual')}</span>
-          <input className="input" placeholder={t('connect.manualPlaceholder')} value={manual} onChange={(e) => setManual(e.target.value.replace(/[^\d.]/g, ''))} maxLength={15} inputMode="decimal" />
+          <input className="input" placeholder={t('connect.manualPlaceholder')} value={manual} onChange={(e) => setManual(e.target.value.replace(/,/g, '.').replace(/[^\d.]/g, ''))} maxLength={15} inputMode="decimal" />
         </label>
         <Button
           type="button"
@@ -245,23 +246,23 @@ function Progress({ client }: { client: ClientState }) {
   )
 }
 
-function useElapsed(since?: number): string {
+/** Время в игре. Отдельно, чтобы раз в секунду перерисовывалось только оно. */
+function Elapsed({ since }: { since?: number }) {
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1000)
     return () => clearInterval(id)
   }, [])
-  if (!since) return '0:00'
+  if (!since) return <>0:00</>
   const s = Math.max(0, Math.floor((now - since) / 1000))
   const h = Math.floor(s / 3600)
   const m = Math.floor((s % 3600) / 60)
   const sec = String(s % 60).padStart(2, '0')
-  return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`
+  return <>{h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`}</>
 }
 
 function Streaming({ client }: { client: ClientState }) {
   const { t } = useTranslation()
-  const elapsed = useElapsed(client.startedAt)
   const menuKey = useApp((s) => s.settings!.hotkeys.clientMenu || s.settings!.hotkeys.clientMenuAlt)
   return (
     <motion.div className="card card-pad center-card stream-card" {...fade}>
@@ -271,7 +272,7 @@ function Streaming({ client }: { client: ClientState }) {
       <h2 className="card-title">{t('connect.streamingTitle')}</h2>
       <div className="pill pill-danger" style={{ margin: '0 auto 12px' }}>
         <span className="dot pulse" />
-        {client.host?.name} · <Clock size={12} /> {elapsed}
+        {client.host?.name} · <Clock size={12} /> <Elapsed since={client.startedAt} />
       </div>
       <div className="stream-facts">
         {client.rttMs !== undefined && <span className="pill">{t('connect.latency', { ms: client.rttMs })}</span>}
@@ -280,7 +281,7 @@ function Streaming({ client }: { client: ClientState }) {
         {!!client.policy?.maxBitrateKbps && <span className="pill">{t('connect.bitrateCap', { mbps: Math.round(client.policy.maxBitrateKbps / 1000) })}</span>}
       </div>
       <div className="kbd-hint">
-        <kbd className="kbd">{menuKey || '—'}</kbd>
+        <kbd className="kbd">{showKey(menuKey) || '—'}</kbd>
         <span>{t('connect.overlayHint')}</span>
       </div>
       <StreamStats withMoonlight />
@@ -328,23 +329,22 @@ function Result({ client }: { client: ClientState }) {
   }
   return (
     <motion.div className="card card-pad center-card" {...fade}>
-      <motion.div className={`setup-orb ${ended ? '' : 'danger'}`} initial={{ scale: 0.6 }} animate={{ scale: 1 }} transition={{ type: 'spring', stiffness: 300, damping: 15 }}>
-        {ended ? <Check size={28} /> : <TriangleAlert size={28} />}
+      <motion.div className="setup-orb" initial={{ scale: 0.6 }} animate={{ scale: 1 }} transition={{ type: 'spring', stiffness: 300, damping: 15 }}>
+        <Check size={28} />
       </motion.div>
-      <h2 className="card-title">{ended ? t('connect.endedTitle') : t(`errors.${client.error ?? 'unknown'}`)}</h2>
-      {ended && <p className="muted">{t('connect.endedText')}</p>}
-      {!ended && client.errorDetail && <p className="faint error-detail">{client.errorDetail}</p>}
+      <h2 className="card-title">{t('connect.endedTitle')}</h2>
+      <p className="muted">{t('connect.endedText')}</p>
       <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: 8 }}>
         <Button onClick={() => void api().client.reset()}>{t('connect.toHosts')}</Button>
         {/* После игры с рывками — сразу проверить, где скачет пинг. */}
-        {address && ended && (
+        {address && (
           <Button icon={<Activity size={16} />} onClick={() => setChannel(true)}>
             {t('settings.channel')}
           </Button>
         )}
-        {address && client.error !== 'kicked' && client.error !== 'denied' && (
+        {address && (
           <Button variant="primary" icon={<RefreshCw size={16} />} onClick={() => void api().client.connect(address)}>
-            {ended ? t('connect.again') : t('common.retry')}
+            {t('connect.again')}
           </Button>
         )}
       </div>

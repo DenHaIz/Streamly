@@ -7,27 +7,19 @@
     "cancel": "Cancel",
     "retry": "Retry",
     "close": "Close",
-    "save": "Save",
     "copy": "Copy",
-    "copied": "Copied",
-    "continue": "Continue",
     "settings": "Settings",
-    "online": "online",
     "offline": "offline",
-    "auto": "Auto",
-    "on": "On",
-    "off": "Off"
+    "auto": "Auto"
   },
   "radmin": {
-    "connected": "Radmin VPN · {{ip}}",
     "helpTitle": "A shared network is required",
     "helpText": "Streamly connects friends through a free virtual network: Radmin VPN, NetBird, Tailscale or ZeroTier. Everyone must be in the same network.",
     "step1": "Install Radmin VPN and start it",
     "step2": "Host: Network → Create Network, pick a name and a password",
     "step3": "Friends: Network → Join Network with the same name and password",
     "download": "Download Radmin VPN",
-    "recheck": "Check again",
-    "waiting": "Waiting for a shared network…"
+    "recheck": "Check again"
   },
   "onboarding": {
     "welcome": "Welcome to Streamly",
@@ -118,7 +110,7 @@
     "pendingRestart": "Screen settings changed: they apply when all players leave.",
     "selfOffHint": "The player turned off their own {{what}}",
     "poorNetwork": "poor connection",
-    "poorNetworkHint": "The player's Moonlight is losing packets. Lowering the quality (in their Alt+Q menu) or the bitrate cap helps.",
+    "poorNetworkHint": "The player's Moonlight is losing packets. Lowering the quality (in their in-game menu) or the bitrate cap helps.",
     "muteChat": "no Discord",
     "muteChatHint": "The player asks to keep Discord out of the stream",
     "audioError": "Could not redirect the sound: {{error}}",
@@ -132,8 +124,8 @@
     "inputRequestToast": "{{name}} asks for control",
     "pauseInput": "Take control",
     "resumeInput": "Give control back",
-    "pausedBanner": "Everyone's controls are paused (Alt+F12). They see the game but can't press anything.",
-    "uploadNow": "Upload: {{mbps}} Mbit/s",
+    "pausedBanner": "Everyone's controls are paused{{key}}. They see the game but can't press anything.",
+    "uploadNow": "Upload: {{mbps}} Mbps",
     "encoder": "Encoding: {{name}} ({{codecs}})",
     "encoderHint": "What Apollo encodes video with. A graphics card handles several players; the CPU does not.",
     "encoders": {
@@ -164,11 +156,12 @@
     "makePadFirst": "Make gamepad first",
     "makePadFirstHint": "Players' gamepads reconnect one by one starting with this one (a couple of seconds)",
     "makePadFirstDone": "Reconnecting gamepads: {{name}} first",
-    "inviteCopiedShort": "Invite copied"
+    "inviteCopiedShort": "Invite copied",
+    "apolloSilent": "Apollo did not answer, so the password was not checked. Wait a moment and try again."
   },
   "connect": {
     "title": "Connect",
-    "searching": "Looking for hosts on Radmin and ZeroTier…",
+    "searching": "Looking for hosts on your networks…",
     "found": "Hosts found",
     "nothing": "No hosts yet",
     "nothingHint": "Make sure your friend pressed “I'm the host” and you share a network with them (NetBird, Radmin, Tailscale or ZeroTier). Or enter their address manually.",
@@ -187,9 +180,7 @@
     },
     "approvalHint": "The host will see your request and press Allow",
     "streamingTitle": "You're in",
-    "streamingText": "The stream is open in a separate window. Ctrl+Alt+Shift+X toggles fullscreen, Ctrl+Alt+Shift+Q ends the stream.",
     "disconnect": "Disconnect",
-    "yourAccess": "Your access",
     "endedTitle": "Session ended",
     "endedText": "The stream window was closed",
     "again": "Connect again",
@@ -227,7 +218,10 @@
     "sunshine_conflict": "Sunshine is in the way",
     "pair_no_request": "Moonlight could not reach the host server",
     "stream_timeout": "The stream did not start",
-    "host_busy": "The host is temporarily busy"
+    "host_busy": "The host is temporarily busy",
+    "uiCrash": "Something went wrong in the Streamly window",
+    "uiCrashText": "Hosting and streaming keep running. The details are in the log.",
+    "uiReload": "Reopen"
   },
   "settings": {
     "title": "Settings",
@@ -282,7 +276,6 @@
     "bundled": "bundled",
     "notBundled": "missing",
     "installed": "installed",
-    "notInstalled": "not installed",
     "mbps": "{{value}} Mbps",
     "closeToTray": "Close to tray",
     "autoStartHosting": "Host on launch",
@@ -601,7 +594,8 @@
       "otherNet": "Allowed network on this PC",
       "overlay": "NetBird or Tailscale on this PC",
       "network": "Gaming network on this PC",
-      "path": "Direct connection to the host"
+      "path": "Direct connection to the host",
+      "discovery": "Host discovery on the network"
     },
     "hints": {
       "radmin": "Start Radmin VPN and join the shared network.",
@@ -636,7 +630,8 @@
       "noNetwork": "No gaming network: start NetBird, Radmin VPN, Tailscale or ZeroTier and join the host's network.",
       "notInNetwork": "The address is not from your networks (NetBird, Radmin, Tailscale, ZeroTier). It will only work on the same local network.",
       "relayed": "The network connects you through a relay: higher and jumpy latency. Restart NetBird or Tailscale on both PCs; if that does not help, try another network.",
-      "highLatencyNet": "High latency: the host is far or the network goes through a relay. Compare networks in the Channel check and pick the best one in Settings → Network."
+      "highLatencyNet": "High latency: the host is far or the network goes through a relay. Compare networks in the Channel check and pick the best one in Settings → Network.",
+      "discovery": "Friends won't see you in the list automatically: another program is using the discovery port. Connecting by address or link still works."
     },
     "summary": {
       "allGood": "Connection is fine — you can connect",
@@ -694,7 +689,7 @@
     "gamepadReset": "Reconnect",
     "signalLost": "Lost connection to the host — reconnecting, the game keeps going…",
     "signalBack": "Connection to the host restored",
-    "capLowered": "The host rebalanced bandwidth between players: bitrate up to {{mbps}} Mbit/s",
+    "capLowered": "The host rebalanced bandwidth between players: bitrate up to {{mbps}} Mbps",
     "padsTitle": "Gamepad numbers on the host",
     "padsHint": "Who controls which gamepad in the host's game (number 1 is usually the host's own).",
     "padsYou": "{{name}} (you)",
@@ -709,11 +704,7 @@
   },
   "overlay": {
     "title": "Stream menu",
-    "otherScreen": "My second monitor",
-    "otherScreenHint": "The cursor moves to your other monitor. Click the stream window to come back.",
-    "back": "Back to the game",
-    "leaveConfirm": "Really disconnect?",
-    "tip": "Esc or {{keys}} — back to the game. Mouse stuck in the stream window — Ctrl+Alt+Shift+Z"
+    "back": "Back to the game"
   },
   "invite": {
     "title": "Invite from {{name}}",
@@ -737,10 +728,9 @@
     "relayTip": "Radmin seems to route you through its relay: higher latency, lower speed. Open Radmin VPN and check the connection type to the host; restarting Radmin on both PCs often helps.",
     "wifiTip": "You're on Wi-Fi: a cable usually removes stutters and latency spikes.",
     "softwareTip": "The host encodes on the CPU — several players will stutter.",
-    "atLeast": "{{value}} Mbit/s or more",
+    "atLeast": "{{value}} Mbps or more",
     "queue": "Network queue",
     "congested": "channel congested",
-    "codec": "Codec",
     "path": "Mode and network",
     "spikes": "Ping to the host jumps up to {{ms}} ms ({{count}} times a minute).",
     "lossNotBitrate": "Frames are lost just as often at a lower bitrate: the line is to blame, not the speed. Usually it is Wi-Fi — a cable, 5 GHz or a spot closer to the router will help.",
@@ -776,12 +766,13 @@
       "checksum": "The download was corrupted — try again",
       "disk": "Not enough disk space",
       "other": "Update failed — try again later"
-    }
+    },
+    "installing": "Closing Streamly…"
   },
   "hostMenu": {
     "title": "Host menu",
     "players": "Players: {{count}} of {{max}}",
-    "upload": "upload {{mbps}} Mbit/s",
+    "upload": "upload {{mbps}} Mbps",
     "allowFirst": "allow",
     "denyFirst": "deny",
     "tip": "Esc or {{key}} — back to the game",
@@ -795,7 +786,7 @@
     "off": "off",
     "taken": "taken",
     "active": "active",
-    "invalid": "{{key}} cannot be used: add Ctrl, Alt or Shift with an F key",
+    "invalid": "{{key}} cannot be used: add Ctrl or Alt",
     "duplicate": "{{key}} is already used: {{what}}",
     "names": {
       "clientMenu": "Player menu",
@@ -814,7 +805,8 @@
       "hostAllow": "The first join request or control request",
       "hostDeny": "The first join request or control request",
       "clientLeave": "Only in the stream window and the player menu: the host’s game stays open"
-    }
+    },
+    "reserved": "{{key}} is used by Windows itself — pick another combination"
   },
   "logs": {
     "title": "Activity log",
@@ -903,7 +895,6 @@
     }
   },
   "zerotier": {
-    "connected": "ZeroTier · {{ip}}",
     "title": "Or ZeroTier — when Radmin cannot connect",
     "text": "The host creates a network at my.zerotier.com (free for up to 10 devices) and gives friends its ID. Friends: ZeroTier tray icon → “Join New Network…” → ID. The host ticks Auth for them in the member list. Streamly finds the network by itself.",
     "download": "Download ZeroTier"
@@ -1006,7 +997,9 @@
         "title": "Wi-Fi scans for networks every ~{{value}} s",
         "text": "Background scans cause regular spikes. Turn off location (Settings → Privacy → Location), close apps that list networks, or use a cable."
       }
-    }
+    },
+    "failed": "The check did not run",
+    "failedText": "This says nothing about your connection. Try again; the details are in the Streamly log."
   },
   "netBadge": {
     "off": "{{name}} is not connected",
@@ -1017,7 +1010,6 @@
   },
   "ovm": {
     "inGame": "in game",
-    "stream": "Stream",
     "close": "Back to the game (Esc)",
     "linkGood": "Good connection · {{ms}} ms",
     "linkFair": "Fair connection · {{ms}} ms",
@@ -1036,11 +1028,11 @@
     "qAuto": "Auto",
     "qAutoHint": "For the network and host",
     "qEconomy": "Economy",
-    "qEconomyHint": "720p · 6 Mbit/s",
+    "qEconomyHint": "720p · 6 Mbps",
     "qBalanced": "Balanced",
     "qBalancedHint": "Monitor size · 60 FPS",
-    "qHigh": "High",
-    "qHighHint": "120 FPS · 50 Mbit/s",
+    "qHigh": "Maximum",
+    "qHighHint": "120 FPS · 50 Mbps",
     "priority": "What matters more",
     "priorityHint": "the host decides with “As the host”",
     "now": "Now:",
@@ -1128,6 +1120,7 @@
     "leaveNo": "Stay",
     "tip": "Esc, {{keys}} or a click on empty space — back to the game · {{leave}} — disconnect · mouse stuck in the stream window — Ctrl+Alt+Shift+Z",
     "tipNoLeave": "Esc, {{keys}} or a click on empty space — back to the game · mouse stuck in the stream window — Ctrl+Alt+Shift+Z",
-    "identifyHint": "Not sure of your number — press “Find my number” and any button on the gamepad"
+    "identifyHint": "Not sure of your number — press “Find my number” and any button on the gamepad",
+    "modeFailed": "The window mode did not change — try again or restart the stream"
   }
 }

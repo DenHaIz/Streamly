@@ -1,6 +1,7 @@
 import { AnimatePresence, motion, MotionConfig } from 'framer-motion'
 import { ArrowLeft, Bell, CheckCircle2, Info, TriangleAlert, X } from 'lucide-react'
 import { useEffect, useRef, type ComponentType } from 'react'
+import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import type { InputPerms } from '@shared/perms'
 import { useApp, type Screen } from '@/store/app'
@@ -84,7 +85,8 @@ export function Toasts() {
   const icon = { info: Info, success: CheckCircle2, warning: TriangleAlert, danger: TriangleAlert }
   const color = { info: 'var(--accent-text)', success: 'var(--success)', warning: 'var(--warning)', danger: 'var(--danger)' }
   const bg = { info: 'var(--accent-soft)', success: 'var(--success-soft)', warning: 'var(--warning-soft)', danger: 'var(--danger-soft)' }
-  return (
+  // Рядом с модальными окнами (они в body): уведомление видно поверх затемнения.
+  return createPortal(
     <div className="toasts" aria-live="polite">
       <AnimatePresence initial={false}>
         {toasts.map((t) => {
@@ -121,7 +123,8 @@ export function Toasts() {
           )
         })}
       </AnimatePresence>
-    </div>
+    </div>,
+    document.body
   )
 }
 
@@ -154,10 +157,14 @@ function useGlobalNotifications(): void {
 
   useEffect(() => {
     const { screen, toast, go } = useApp.getState()
+    // Помним только просьбы, которые ещё ждут ответа: на такую же новую просьбу уведомление придёт снова.
+    const before = seenInput.current
+    seenInput.current = new Set()
     for (const p of players ?? []) {
       const key = p.inputRequest ? `${p.deviceId}:${Object.entries(p.inputRequest).filter(([, v]) => v).map(([k]) => k).join(',')}` : ''
-      if (!key || seenInput.current.has(key)) continue
+      if (!key) continue
       seenInput.current.add(key)
+      if (before.has(key)) continue
       if (screen !== 'host') toast({ tone: 'info', text: t('host.inputRequestToast', { name: p.nickname }), action: { label: t('home.open'), run: () => go('host') } }, 10_000)
     }
   }, [players, t])
@@ -176,20 +183,27 @@ function useGlobalNotifications(): void {
     if (capLowered && capLowered !== was) useApp.getState().toast({ tone: 'info', text: t('stream.capLowered', { mbps: Math.round(capLowered / 1000) }) })
   }, [capLowered, t])
 
+  // «Связь восстановлена» и «управление вернули» — только если игра шла и идёт: конец трансляции сбрасывает те же признаки.
+  const live = phase === 'streaming' || phase === 'launching'
+  const wasLive = useRef(false)
   const prevSignal = useRef(false)
   useEffect(() => {
     const was = prevSignal.current
     prevSignal.current = !!signalLost
-    if (was && !signalLost) useApp.getState().toast({ tone: 'success', text: t('stream.signalBack') })
-  }, [signalLost, t])
+    if (was && !signalLost && live && wasLive.current) useApp.getState().toast({ tone: 'success', text: t('stream.signalBack') })
+  }, [signalLost, live, t])
 
   const prevPaused = useRef(false)
   useEffect(() => {
     const was = prevPaused.current
     prevPaused.current = !!inputPaused
-    if (was === !!inputPaused) return
+    if (was === !!inputPaused || !live || (!inputPaused && !wasLive.current)) return
     useApp.getState().toast({ tone: inputPaused ? 'warning' : 'success', text: inputPaused ? t('stream.pausedByHost') : t('stream.resumedByHost') })
-  }, [inputPaused, t])
+  }, [inputPaused, live, t])
+  // После двух эффектов выше: они сравнивают с прошлым состоянием.
+  useEffect(() => {
+    wasLive.current = live
+  }, [live])
 
   useEffect(() => {
     const prev = prevPerms.current

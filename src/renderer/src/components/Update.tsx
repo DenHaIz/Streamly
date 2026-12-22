@@ -17,7 +17,7 @@ function mb(bytes?: number): string {
 }
 
 /** Кнопки и прогресс для найденного обновления (баннер на главной и раздел «О программе»). */
-function UpdateActions({ u, compact }: { u: UpdateState; compact?: boolean }) {
+function UpdateActions({ u }: { u: UpdateState }) {
   const { t } = useTranslation()
   const busy = useBusy()
   if (u.status === 'downloading') {
@@ -36,8 +36,8 @@ function UpdateActions({ u, compact }: { u: UpdateState; compact?: boolean }) {
   if (u.status === 'ready') {
     return (
       <div className="update-actions">
-        <Button size="sm" variant="primary" icon={<RotateCcw size={15} />} onClick={() => void api().update.install()}>
-          {t('update.install')}
+        <Button size="sm" variant="primary" icon={<RotateCcw size={15} />} loading={u.installing} disabled={u.installing} onClick={() => void api().update.install()}>
+          {u.installing ? t('update.installing') : t('update.install')}
         </Button>
         <span className={`faint ${busy ? 'warn-text' : ''}`}>{busy ? t('update.busyWarn') : t('update.onQuit')}</span>
       </div>
@@ -46,9 +46,9 @@ function UpdateActions({ u, compact }: { u: UpdateState; compact?: boolean }) {
   return (
     <div className="update-actions">
       <Button size="sm" variant="primary" icon={<ArrowDownToLine size={15} />} onClick={() => void api().update.download()}>
-        {t('update.download')}
+        {u.status === 'error' ? t('common.retry') : t('update.download')}
       </Button>
-      {!compact && u.status === 'error' && <span className="faint warn-text">{t(`update.errors.${u.error ?? 'other'}`)}</span>}
+      {u.status === 'error' && <span className="faint warn-text">{t(`update.errors.${u.error ?? 'other'}`)}</span>}
     </div>
   )
 }
@@ -81,7 +81,7 @@ export function UpdateBanner() {
   const dismiss = useApp((s) => s.dismissUpdate)
   const show =
     !!u?.version &&
-    (u.status === 'downloading' || u.status === 'ready' || (u.status === 'available' && !dismissed && u.version !== skipped))
+    (u.status === 'downloading' || u.status === 'ready' || ((u.status === 'available' || u.status === 'error') && !dismissed && u.version !== skipped))
   return (
     <AnimatePresence initial={false}>
       {show && u && (
@@ -104,8 +104,8 @@ export function UpdateBanner() {
               <Notes notes={u.notes} />
             </div>
             <div className="update-side">
-              <UpdateActions u={u} compact />
-              {u.status === 'available' && (
+              <UpdateActions u={u} />
+              {(u.status === 'available' || u.status === 'error') && (
                 <div className="update-later">
                   <button className="link-btn" onClick={dismiss}>
                     {t('update.later')}

@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs'
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { readFile, writeFile } from 'node:fs/promises'
 import { promisify } from 'node:util'
@@ -94,7 +94,7 @@ export class DailyLog {
     // Только журналы по дням (старый журнал до 0.5 сортируется после них по имени).
     for (const f of this.files().filter((p) => DAY_FILE.test(basename(p))).reverse()) {
       try {
-        const chunk = readFileSync(f, 'utf8').split(/\r?\n/).filter(Boolean)
+        const chunk = readEnd(f, lines * 500).split(/\r?\n/).filter(Boolean)
         out.unshift(...chunk.slice(-(lines - out.length)))
       } catch {
         /* нет файла */
@@ -115,6 +115,21 @@ export class DailyLog {
         rmSync(src, { force: true })
       }
     }
+  }
+}
+
+/** Конец текстового файла (журнал за день бывает в десятки мегабайт), с целой строки. */
+function readEnd(file: string, bytes: number): string {
+  const fd = openSync(file, 'r')
+  try {
+    const size = statSync(file).size
+    const from = Math.max(0, size - bytes)
+    const buf = Buffer.alloc(size - from)
+    const n = readSync(fd, buf, 0, buf.length, from)
+    const text = buf.toString('utf8', 0, n)
+    return from > 0 ? text.slice(text.indexOf('\n') + 1) : text
+  } finally {
+    closeSync(fd)
   }
 }
 

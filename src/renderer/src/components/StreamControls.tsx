@@ -45,36 +45,58 @@ export async function applyHostQuality(address: string | undefined, q: QualityPr
   await api().client.restartStream()
 }
 
+/** Громкость до выключения звука. */
+let lastAudible = 100
+
 /**
  * Громкость трансляции: ползунок двигается сразу, а в настройки (и в Windows) значение уходит с паузой.
  * Пока ползунок тянут, эхо прежних сохранений его не дёргает назад.
  */
-export function useVolume(): [number, (v: number) => void] {
+export function useVolume(): [number, (v: number) => void, () => void] {
   const saved = useApp((s) => s.settings!.stream.volume)
   const update = useApp((s) => s.updateSettings)
   const [vol, setVol] = useState(saved)
   const timer = useRef<number | undefined>(undefined)
   const lastChange = useRef(0)
+  const pending = useRef<number | null>(null)
   useEffect(() => {
     if (Date.now() - lastChange.current > 700) setVol(saved)
   }, [saved])
-  useEffect(() => () => window.clearTimeout(timer.current), [])
+  // Меню закрыли сразу после движения ползунка: последнее значение всё равно сохраняем.
+  useEffect(
+    () => () => {
+      window.clearTimeout(timer.current)
+      if (pending.current !== null) void useApp.getState().updateSettings({ stream: { volume: pending.current } })
+      pending.current = null
+    },
+    []
+  )
   const change = (v: number): void => {
+    // Новое движение ползунка: с какой громкости начали, к той и вернёт «Включить звук».
+    if (vol > 0 && Date.now() - lastChange.current > 700) lastAudible = vol
     setVol(v)
     lastChange.current = Date.now()
+    pending.current = v
     window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => void update({ stream: { volume: v } }), 90)
+    timer.current = window.setTimeout(() => {
+      pending.current = null
+      void update({ stream: { volume: v } })
+    }, 90)
   }
-  return [vol, change]
+  const toggleMute = (): void => {
+    if (vol > 0) lastAudible = vol
+    change(vol === 0 ? lastAudible : 0)
+  }
+  return [vol, change, toggleMute]
 }
 
 function VolumeRow() {
   const { t } = useTranslation()
-  const [vol, change] = useVolume()
+  const [vol, change, toggleMute] = useVolume()
   const Icon = vol === 0 ? VolumeX : vol < 50 ? Volume1 : Volume2
   return (
     <div className="sc-row">
-      <button className="sc-icon btn btn-ghost icon-btn" onClick={() => change(vol === 0 ? 100 : 0)} aria-label={vol === 0 ? t('stream.unmute') : t('stream.mute')} title={vol === 0 ? t('stream.unmute') : t('stream.mute')}>
+      <button className="sc-icon btn btn-ghost icon-btn" onClick={toggleMute} aria-label={vol === 0 ? t('stream.unmute') : t('stream.mute')} title={vol === 0 ? t('stream.unmute') : t('stream.mute')}>
         <Icon size={18} />
       </button>
       <div className="sc-main">
@@ -149,10 +171,10 @@ function InputRow() {
               key={key}
               className={`perm ${on ? 'on' : ''}`}
               aria-pressed={on}
-              disabled={byHost}
-              title={byHost ? t('stream.offByHost') : label}
+              disabled={byHost || !!paused}
+              title={byHost ? t('stream.offByHost') : paused ? t('stream.pausedByHost') : label}
               onClick={() => void api().client.setSelfOff({ [key]: !selfOff[key] })}
-              whileTap={byHost ? undefined : { scale: 0.92 }}
+              whileTap={byHost || paused ? undefined : { scale: 0.92 }}
               transition={spring}
             >
               <span className="perm-icon">{byHost ? <Lock size={15} /> : icon}</span>
@@ -302,7 +324,8 @@ function QualityRow() {
         </>
       )}
       <AnimatePresence initial={false}>
-        {((!auto && choice !== applied) || restarting) && (
+        {/* «Авто» только что выключили: трансляция ещё идёт с автоматическим качеством, выбранное надо применить. */}
+        {((!auto && (choice !== applied || !!active?.auto)) || restarting) && (
           <motion.div className="sc-apply" style={{ overflow: 'hidden' }} initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} transition={spring}>
             <span className="sc-hint">{restarting ? t('stream.restarting') : t('stream.applyHint')}</span>
             <Button
@@ -310,8 +333,7 @@ function QualityRow() {
               variant="primary"
               icon={<RotateCw size={14} />}
               loading={restarting}
-              disabled={choice === 'custom'}
-              onClick={() => choice !== 'custom' && void applyHostQuality(address, PRESETS[choice])}
+              onClick={() => void (choice === 'custom' || choice === applied ? api().client.restartStream() : applyHostQuality(address, PRESETS[choice]))}
             >
               {t('stream.apply')}
             </Button>

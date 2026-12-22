@@ -962,12 +962,6 @@ pre.error-detail {
   color: var(--danger-text);
 }
 
-.preset-hint {
-  font-size: var(--fs-sm);
-  color: var(--text-faint);
-  margin-top: 6px;
-}
-
 .stream-facts {
   display: flex;
   gap: 6px;
@@ -1295,8 +1289,7 @@ html.overlay-mode body {
   z-index: 1;
 }
 
-.overlay-actions.single .btn-primary,
-.overlay-leave {
+.overlay-actions.single .btn-primary {
   grid-column: 1 / -1;
 }
 
@@ -1478,11 +1471,6 @@ html.overlay-mode body {
 
 .advanced-card {
   border-style: dashed;
-}
-
-.preset-block {
-  margin-top: 10px;
-  transition: opacity 0.25s var(--ease);
 }
 
 .row-buttons {
@@ -1781,14 +1769,6 @@ html.notify-mode body {
 .notify-text {
   flex: 1;
   min-width: 0;
-}
-
-.notify-title {
-  font-weight: 650;
-  font-size: var(--fs-sm);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .notify-keys {

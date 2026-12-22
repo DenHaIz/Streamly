@@ -39,6 +39,11 @@ if (!latest.includes(`version: ${version}`) || !latest.includes(basename(install
   process.exit(1)
 }
 const sha256 = createHash('sha256').update(readFileSync(installer)).digest('hex')
+const sha512 = createHash('sha512').update(readFileSync(installer)).digest('base64')
+if (!latest.includes(sha512)) {
+  console.error('latest.yml has a different checksum: rebuild with npm run dist')
+  process.exit(1)
+}
 
 const cred = execFileSync('git', ['credential', 'fill'], { input: 'protocol=https\nhost=github.com\n\n', encoding: 'utf8' })
 const token = /^password=(.*)$/m.exec(cred)?.[1]
@@ -50,14 +55,19 @@ const body = readFileSync(notesPath, 'utf8').replaceAll('{{sha256}}', sha256).re
 
 const existing = await fetch(`https://api.github.com/repos/${REPO}/releases/tags/${tag}`, { headers })
 if (existing.status === 200) throw new Error(`release ${tag} already exists`)
+// Черновик, оставшийся от прерванной публикации, по тегу не находится: ищем в списке.
+const recent = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=20`, { headers })
+const stale = recent.status === 200 ? (await recent.json()).find((r) => r.draft && r.tag_name === tag) : undefined
+if (stale) throw new Error(`an unfinished draft of ${tag} exists, delete it first: ${stale.html_url}`)
+// Сначала черновик: пока файлы загружаются, автообновление видит прежний выпуск, а не новый без latest.yml.
 const res = await fetch(`https://api.github.com/repos/${REPO}/releases`, {
   method: 'POST',
   headers: { ...headers, 'Content-Type': 'application/json' },
-  body: JSON.stringify({ tag_name: tag, target_commitish: commit, name: `Streamly ${major}.${minor}${patch && patch !== '0' ? `.${patch}` : ''}`, body, draft, prerelease: false, make_latest: 'true' })
+  body: JSON.stringify({ tag_name: tag, target_commitish: commit, name: `Streamly ${major}.${minor}${patch && patch !== '0' ? `.${patch}` : ''}`, body, draft: true, prerelease: false })
 })
 const rel = await res.json()
 if (res.status !== 201) throw new Error(`create release: ${res.status} ${JSON.stringify(rel).slice(0, 300)}`)
-console.log('release:', rel.html_url)
+console.log('draft created')
 
 for (const f of files) {
   const data = readFileSync(f)
@@ -70,5 +80,17 @@ for (const f of files) {
   const asset = await up.json()
   if (up.status !== 201) throw new Error(`upload ${basename(f)}: ${up.status} ${JSON.stringify(asset).slice(0, 300)}`)
   console.log('asset:', asset.name, asset.size, 'bytes')
+}
+if (draft) {
+  console.log('left as a draft:', rel.html_url)
+} else {
+  const pub = await fetch(`https://api.github.com/repos/${REPO}/releases/${rel.id}`, {
+    method: 'PATCH',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ draft: false, make_latest: 'true' })
+  })
+  const done = await pub.json()
+  if (pub.status !== 200) throw new Error(`publish: ${pub.status} ${JSON.stringify(done).slice(0, 300)}`)
+  console.log('release:', done.html_url)
 }
 console.log('sha256:', sha256)

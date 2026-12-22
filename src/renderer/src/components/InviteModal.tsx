@@ -14,6 +14,8 @@ export function InviteModal() {
   const current = useApp((s) => s.invite)
   const invite = useLastNonNull(current)
   const setInvite = useApp((s) => s.setInvite)
+  // Закончили первую настройку — проверяем снова: ссылка, с которой друг пришёл в Streamly, ждёт в буфере.
+  const onboarding = useApp((s) => s.screen === 'onboarding')
 
   useEffect(() => {
     const check = (): void => {
@@ -24,6 +26,7 @@ export function InviteModal() {
       void api()
         .checkInvite()
         .then((inv) => inv && setInvite(inv))
+        .catch(() => undefined)
     }
     check()
     window.addEventListener('focus', check)
@@ -32,7 +35,7 @@ export function InviteModal() {
       window.removeEventListener('focus', check)
       off()
     }
-  }, [setInvite])
+  }, [setInvite, onboarding])
 
   const join = (): void => {
     if (!current || !invite) return

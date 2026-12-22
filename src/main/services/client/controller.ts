@@ -1,12 +1,12 @@
 import { EventEmitter } from 'node:events'
 import WebSocket from 'ws'
 import { NO_INPUT, type InputPerms } from '@shared/perms'
-import { parseHostMessage, PROTOCOL_VERSION, SIGNALING_PORT, type ClientMessage, type HostMessage } from '@shared/protocol'
+import { parseHostMessage, PROTOCOL_VERSION, SIGNALING_PORT, validIp, type ClientMessage, type HostMessage } from '@shared/protocol'
 import { DEFAULT_NET_ORDER, type ClientState, type DiscoveredHost, type ErrorCode, type NetMemoryEntry, type HostSource, type NetSettings, type PingStats, type QualityProfile, type StreamPolicy, type StreamPriority, type StreamSettings, type VpnKind } from '@shared/types'
 import { CLIENT_TUNING, clientMode, type ClientTuning } from '@shared/modes'
 import type { SecretsService, SettingsService } from '../../settings'
-import { streamParams, type MoonlightProcess } from '../moonlight/runner'
-import { autoProfile, lowerProfile, profileForBitrate, relaySuspect } from './quality'
+import { fitResolution, streamParams, type MoonlightProcess } from '../moonlight/runner'
+import { autoProfile, lowerProfile, MIN_BITRATE, profileForBitrate, relaySuspect } from './quality'
 import type { ProbeResult } from '../net/discovery'
 import { measureChannel, ProbeClient, type AskStep } from '../net/probe'
 import {
@@ -154,8 +154,22 @@ export function jitter(samples: number[]): number | undefined {
 export function parseListOutput(code: number, lines: string[]): boolean {
   if (code !== 0) return false
   const text = lines.join('\n')
-  if (/not (been )?paired|failed|error|unable|could not|timed out/i.test(text)) return false
+  // Целыми словами: в списке есть и названия приложений хоста («Terror…» — не ошибка).
+  if (/\bnot (been )?paired\b|\b(failed|error|unable|could not|timed out)\b/i.test(text)) return false
   return true
+}
+
+/** Признаки идущей игры, которые вне неё не имеют смысла: сбрасываются при любом окончании подключения. */
+const CLEARED: Partial<ClientState> = {
+  restarting: false,
+  reconnecting: false,
+  measuring: false,
+  signalLost: false,
+  congested: false,
+  poorNetwork: false,
+  inputPaused: false,
+  inputRequest: undefined,
+  padIdentify: undefined
 }
 
 export class ClientController extends EventEmitter {
@@ -202,6 +216,11 @@ export class ClientController extends EventEmitter {
   private autoRaiseTimer: NodeJS.Timeout | null = null
   /** Предыдущий Moonlight ещё закрывается: новый запускаем только после его выхода. */
   private closing: Promise<unknown> | null = null
+  private closingProc: MoonlightProcess | null = null
+  /** Moonlight закрылся, и мы ждём очереди на новый запуск: обрыв связи с хостом в это время — не конец игры. */
+  private relaunching = false
+  /** Замеренный канал: при смене режима битрейт пересчитывается без нового замера. */
+  private channel: { capacityKbps: number; fec: number; uneven: boolean; mode: StreamPriority } | null = null
   /** Токен возвращения к хосту после короткого обрыва (выдаётся при допуске). */
   private resume: { address: string; token: string } | null = null
   private resuming = false
@@ -251,7 +270,7 @@ export class ClientController extends EventEmitter {
 
   private fail(error: ErrorCode, detail?: string): void {
     this.teardown()
-    this.set({ phase: 'error', error, errorDetail: detail })
+    this.set({ ...CLEARED, phase: 'error', error, errorDetail: detail })
   }
 
   // ---------- Поиск ----------
@@ -319,7 +338,7 @@ export class ClientController extends EventEmitter {
 
   async connect(rawAddress: string, opts: { inviteCode?: string } = {}): Promise<void> {
     const address = rawAddress.trim()
-    if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(address)) return this.fail('host_unreachable', 'bad address')
+    if (!validIp(address)) return this.fail('host_unreachable', 'bad address')
     if (!this.d.moonlight.available) return this.fail('moonlight_missing')
     if (ACTIVE.includes(this.state.phase) && this.state.host?.address === address) return
     // После окончания стрима соединение с хостом держится: снова запускаем стрим без повторного одобрения.
@@ -336,6 +355,7 @@ export class ClientController extends EventEmitter {
     this.measuredAuto = null
     this.measured = false
     this.probeKbps = undefined
+    this.channel = null
     this.memoryLimited = false
     this.delayLowers = 0
     this.features = []
@@ -393,7 +413,10 @@ export class ClientController extends EventEmitter {
   private openSocket(address: string, attempt: number): void {
     const resuming = this.resuming
     const ws = new WebSocket(`ws://${address}:${this.d.signalingPort ?? SIGNALING_PORT}`, {
-      handshakeTimeout: resuming ? 4000 : (this.d.connectTimeoutMs ?? 10_000)
+      handshakeTimeout: resuming ? 4000 : (this.d.connectTimeoutMs ?? 10_000),
+      // Самое большое сообщение хоста — кусок замера в 64 КБ.
+      maxPayload: 1024 * 1024,
+      perMessageDeflate: false
     })
     this.ws = ws
     ws.on('open', () => {
@@ -403,19 +426,20 @@ export class ClientController extends EventEmitter {
         if (this.state.phase === 'connecting') this.fail('host_not_hosting', 'no answer to hello')
       })
       // Замер задержки и сторож: хост, переставший отвечать, обнаруживаем за ~15 с, а не по таймауту TCP.
-      this.lastPong = Date.now()
+      // Часы монотонные: перевод времени на ПК не должен выглядеть как молчание хоста.
+      this.lastPong = performance.now()
       if (this.pingTimer) clearInterval(this.pingTimer)
       this.pingTimer = setInterval(() => {
         if (attempt !== this.attempt || this.ws !== ws) return
-        if (Date.now() - this.lastPong > (this.d.hostSilenceMs ?? 15_000)) {
+        if (performance.now() - this.lastPong > (this.d.hostSilenceMs ?? 15_000)) {
           // Во время игры сначала пробуем переподключиться (трансляция Moonlight идёт отдельно).
           if (this.canResume(address)) return ws.terminate()
           if (ACTIVE.includes(this.state.phase)) return this.fail('connection_lost', 'host stopped responding')
           return this.teardown()
         }
-        this.send({ t: 'ping', ts: Date.now() })
+        this.send({ t: 'ping', ts: Math.round(performance.now()) })
       }, 3000)
-      this.send({ t: 'ping', ts: Date.now() })
+      this.send({ t: 'ping', ts: Math.round(performance.now()) })
       const s = this.d.settings.get()
       this.send({
         t: 'hello',
@@ -430,7 +454,7 @@ export class ClientController extends EventEmitter {
     })
     ws.on('message', (data, isBinary) => {
       if (attempt !== this.attempt || this.ws !== ws) return
-      this.lastPong = Date.now()
+      this.lastPong = performance.now()
       if (isBinary) return this.onSpeedChunk(data as Buffer)
       const msg = parseHostMessage(data)
       if (msg) void this.onMessage(attempt, address, msg).catch((e) => this.log(`message ${msg.t}`, e))
@@ -461,14 +485,22 @@ export class ClientController extends EventEmitter {
     })
   }
 
-  /** Можно ли вернуться к хосту без подтверждения: Moonlight запущен (идёт игра или её запуск), хост выдал токен. */
+  /**
+   * Можно ли вернуться к хосту без подтверждения: хост выдал токен, и Moonlight запущен (идёт игра или её запуск)
+   * или закрылся ради перезапуска — например, он заметил обрыв раньше, чем сигнальное соединение.
+   */
   private canResume(address: string): boolean {
-    return (this.state.phase === 'streaming' || this.state.phase === 'launching') && !!this.streamProc && this.resume?.address === address
+    return (this.state.phase === 'streaming' || this.state.phase === 'launching') && (!!this.streamProc || this.relaunching) && this.resume?.address === address
   }
 
   private beginResume(address: string, attempt: number): void {
     this.resuming = true
     this.resumeStarted = Date.now()
+    if (!this.streamProc) {
+      // Запрос на запуск ушёл в оборванное соединение: повторим его, когда хост нас пустит.
+      this.restartPending = true
+      this.clearTimer('queue')
+    }
     this.log('signaling lost: reconnecting while the stream keeps going')
     this.set({ signalLost: true })
     // Общий срок: хост мог не узнать нас (перезапускался) и ждать подтверждения — дольше не ждём.
@@ -553,7 +585,11 @@ export class ClientController extends EventEmitter {
         if (!this.awaitingPair || this.state.phase !== 'pairing') return
         this.awaitingPair = false
         this.pairProc?.kill()
-        this.pairProc = this.d.moonlight.pair(address, msg.pin)
+        try {
+          this.pairProc = this.d.moonlight.pair(address, msg.pin)
+        } catch (e) {
+          return this.fail('pair_failed', e instanceof Error ? e.message : String(e))
+        }
         this.send({ t: 'pairSpawned' })
         return
       case 'pairResult': {
@@ -598,7 +634,7 @@ export class ClientController extends EventEmitter {
         return this.fail('host_stopped')
       case 'pong':
         if (typeof msg.ts === 'number') {
-          const rtt = Math.max(0, Date.now() - msg.ts)
+          const rtt = Math.max(0, Math.round(performance.now()) - msg.ts)
           this.rttSamples = [...this.rttSamples, rtt].slice(-10)
           const j = jitter(this.rttSamples)
           const relay = relaySuspect(this.rttSamples, this.state.speedMbps)
@@ -615,7 +651,8 @@ export class ClientController extends EventEmitter {
         this.inputRequestTimer = null
         if (msg.granted) return this.set({ inputRequest: undefined })
         this.set({ inputRequest: 'denied' })
-        this.inputRequestTimer = setTimeout(() => this.set({ inputRequest: undefined }), 10_000)
+        // Столько же хост не принимает новую просьбу.
+        this.inputRequestTimer = setTimeout(() => this.set({ inputRequest: undefined }), 30_000)
         return
       case 'inputPaused':
         this.set({ inputPaused: msg.paused })
@@ -655,7 +692,13 @@ export class ClientController extends EventEmitter {
   /** Сопряжён ли Moonlight с хостом (по выводу `list`). Процесс отслеживается, чтобы отмена его закрывала. */
   private async isPaired(address: string, timeoutMs = 10_000): Promise<boolean> {
     this.listProc?.kill()
-    const proc = this.d.moonlight.list(address)
+    let proc: MoonlightProcess
+    try {
+      proc = this.d.moonlight.list(address)
+    } catch (e) {
+      this.log('moonlight list', e)
+      return false
+    }
     this.listProc = proc
     const timer = setTimeout(() => proc.kill(), timeoutMs)
     const code = await proc.exited
@@ -684,9 +727,15 @@ export class ClientController extends EventEmitter {
     void this.ensureProbe(attempt, address)
     if (this.d.settings.get().stream.autoQuality && !this.measured) {
       this.measured = true
-      void this.measure(attempt).then(() => {
-        if (attempt === this.attempt && this.state.phase === 'launching') this.requestLaunch(attempt)
-      })
+      void this.measure(attempt)
+        .catch((e) => {
+          // Замер — не повод не играть: запускаем с обычными настройками.
+          this.log('measure failed', e)
+          if (attempt === this.attempt) this.set({ measuring: false })
+        })
+        .then(() => {
+          if (attempt === this.attempt && this.state.phase === 'launching') this.requestLaunch(attempt)
+        })
       return
     }
     this.requestLaunch(attempt)
@@ -719,7 +768,10 @@ export class ClientController extends EventEmitter {
       this.streamProc = null
     }
     const native = this.d.nativeResolution?.()
-    const chosen = this.effectiveStream(address)
+    this.syncAuto()
+    const picked = this.effectiveStream(address)
+    // Автоподбор ограничил разрешение (720p, 1080p): не больше экрана игрока и монитора хоста.
+    const chosen = this.autoOn && this.auto && this.d.settings.get().stream.resolution === 'auto' ? { ...picked, resolution: fitResolution(picked.resolution, native, this.state.policy) } : picked
     const params = streamParams(chosen, native, this.state.policy)
     // Кодек «авто»: HEVC или AV1, если обе видеокарты умеют их аппаратно (AV1 — когда канал ограничивает качество).
     const constrained = !!params.bitrateKbps && !!params.size && params.bitrateKbps < 0.85 * naturalBitrate(params.size[0], params.size[1], params.fps)
@@ -757,15 +809,22 @@ export class ClientController extends EventEmitter {
       if (via) this.log(`network path: ${via}${viaDirect === undefined ? '' : viaDirect ? ' (direct)' : ' (relayed)'}`)
     }
     const startedAt = Date.now()
-    const proc = this.d.moonlight.stream(address, stream, native, this.state.policy)
+    let proc: MoonlightProcess
+    try {
+      proc = this.d.moonlight.stream(address, stream, native, this.state.policy)
+    } catch (e) {
+      // Антивирус или политика не дали запустить Moonlight, нет места на диске: без этого «Запуск» висел бы вечно.
+      return this.fail('stream_failed', e instanceof Error ? e.message : String(e))
+    }
     this.streamProc = proc
+    this.relaunching = false
     this.set({
       active: {
         width: params.size?.[0] ?? 0,
         height: params.size?.[1] ?? 0,
         fps: params.fps,
         bitrateKbps: params.bitrateKbps ?? 0,
-        auto: !!this.auto,
+        auto: this.autoOn && !!this.auto,
         codec: codec !== 'auto' ? codec : undefined
       }
     })
@@ -808,21 +867,27 @@ export class ClientController extends EventEmitter {
           this.set({ reconnecting: true })
           return
         }
+        // Обрывов слишком много подряд: это ошибка связи, а не конец игры.
+        if (dropped) return this.fail('connection_lost', this.d.moonlightLog?.(startedAt))
         // Игрок сам закрыл Moonlight, пока связь с хостом восстанавливалась: возвращаться больше незачем.
         this.log('Moonlight closed during a signaling drop: not coming back')
         this.teardown()
-        return this.set({ phase: 'idle', signalLost: false, restarting: false, reconnecting: false })
+        return this.set({ ...CLEARED, phase: 'idle' })
       }
-      if (this.restartPending && this.launchAddress && this.ws?.readyState === WebSocket.OPEN) {
+      // Соединение с хостом может уже закрываться: тогда запуск продолжится после возвращения (см. canResume).
+      if (this.restartPending && this.launchAddress && this.ws) {
         // Перезапуск с новыми настройками: снова в очередь запусков, без нового одобрения.
         this.restartPending = false
+        this.relaunching = true
         return this.launch(attempt, this.launchAddress)
       }
       this.restartPending = false
-      // Moonlight потерял связь и закрылся, а хост на связи: запускаем снова, без нового одобрения.
-      if (dropped && this.state.phase === 'streaming' && this.launchAddress && this.ws?.readyState === WebSocket.OPEN && this.takeReconnect()) {
+      // Moonlight потерял связь и закрылся: запускаем снова, без нового одобрения.
+      if (dropped && this.state.phase === 'streaming' && this.launchAddress && this.ws) {
+        if (!this.takeReconnect()) return this.fail('connection_lost', this.d.moonlightLog?.(startedAt))
         this.log('Moonlight lost the connection: reconnecting')
         this.set({ reconnecting: true })
+        this.relaunching = true
         return this.launch(attempt, this.launchAddress)
       }
       if (this.state.phase === 'launching') {
@@ -967,7 +1032,7 @@ export class ClientController extends EventEmitter {
     const attempt = this.attempt
     this.autoLowerTimer = setTimeout(() => {
       this.autoLowerTimer = null
-      if (attempt !== this.attempt || !this.state.poorNetwork || this.state.phase !== 'streaming' || this.lowerUseless) return
+      if (attempt !== this.attempt || !this.state.poorNetwork || this.state.phase !== 'streaming' || this.lowerUseless || !this.autoOn) return
       if (Date.now() - this.lastAutoLower < 60_000) return this.scheduleAutoLower()
       this.lowerQuality('poor connection', this.tuning().lowerFactor, true)
     }, this.d.autoLowerAfterMs ?? this.tuning().lowerAfterMs)
@@ -981,8 +1046,12 @@ export class ClientController extends EventEmitter {
   private lowerQuality(reason: string, factor: number, remember: boolean): boolean {
     if (remember && this.lowerUseless) return false
     const base = this.d.settings.get().stream
-    const cur = this.auto ?? { resolution: base.resolution, fps: base.fps, bitrateKbps: this.state.active?.bitrateKbps ?? base.bitrateKbps }
-    const next = lowerProfile(cur, base, factor)
+    const active = this.state.active?.bitrateKbps ?? 0
+    const cur = this.auto ?? { resolution: base.resolution, fps: base.fps, bitrateKbps: active || base.bitrateKbps }
+    // Шаг — от битрейта, который идёт на самом деле: потолок хоста мог опустить его ниже подобранного,
+    // и «снижение» оказалось бы перезапуском на том же битрейте.
+    const from = active > 0 && (cur.bitrateKbps <= 0 || active < cur.bitrateKbps) ? { ...cur, bitrateKbps: active } : cur
+    const next = lowerProfile(from, base, factor)
     if (!next) return false
     const now = Date.now()
     // Снижение из-за потерь: через полторы минуты проверим, стало ли их меньше (см. checkLowerHelped).
@@ -1009,16 +1078,23 @@ export class ClientController extends EventEmitter {
    * возвращаем замеренное качество (не чаще чем через 10 минут после снижения).
    */
   private scheduleAutoRaise(): void {
-    if (this.autoRaiseTimer || !(this.state.autoLowered || this.memoryLimited) || !this.measuredAuto) return
+    if (this.autoRaiseTimer || !(this.state.autoLowered || this.memoryLimited) || !this.measuredAuto || !this.autoOn) return
     const attempt = this.attempt
     this.autoRaiseTimer = setTimeout(() => {
       this.autoRaiseTimer = null
-      if (attempt !== this.attempt || this.state.poorNetwork || this.state.congested || this.state.phase !== 'streaming' || !this.measuredAuto) return
+      if (attempt !== this.attempt || this.state.poorNetwork || this.state.congested || this.state.phase !== 'streaming' || !this.measuredAuto || !this.autoOn) return
       if (Date.now() - this.lastAutoLower < 10 * 60_000) return this.scheduleAutoRaise()
       this.auto = this.measuredAuto
       this.memoryLimited = false
-      this.log('auto quality: connection is stable again, back to the measured quality')
+      // Новый битрейт ещё не проверен: память о канале поправится, когда он продержится несколько минут.
+      this.cleanSince = 0
+      this.cleanSaved = false
       this.set({ autoLowered: false })
+      // Потолок хоста не даёт подняться: перезапуск ничего бы не изменил, качество вернётся при следующем запуске.
+      const cap = this.state.policy?.maxBitrateKbps ?? 0
+      const target = cap > 0 ? Math.min(this.measuredAuto.bitrateKbps, cap) : this.measuredAuto.bitrateKbps
+      if (target <= (this.state.active?.bitrateKbps ?? 0)) return this.log('auto quality: connection is stable again, but the host cap leaves nothing to raise')
+      this.log('auto quality: connection is stable again, back to the measured quality')
       this.restartStream()
     }, this.d.autoRaiseAfterMs ?? this.tuning().raiseAfterMs)
   }
@@ -1028,6 +1104,40 @@ export class ClientController extends EventEmitter {
     return clientMode(this.d.settings.get().stream.priority, this.state.policy?.mode)
   }
 
+  /** Автоподбор включён сейчас: игрок мог выключить его посреди игры. */
+  private get autoOn(): boolean {
+    return this.d.settings.get().stream.autoQuality
+  }
+
+  /**
+   * Перед запуском Moonlight: автоподбор выключили — его снижения больше не действуют; сменился режим —
+   * доля канала под видео другая («Стабильно» берёт меньше, «Качество» больше), битрейт пересчитывается по прежнему замеру.
+   */
+  private syncAuto(): void {
+    if (!this.autoOn) {
+      if (this.measuredAuto) this.auto = this.measuredAuto
+      this.memoryLimited = false
+      this.lowerCheck = null
+      if (this.state.autoLowered) this.set({ autoLowered: false })
+      return
+    }
+    const ch = this.channel
+    const mode = this.mode()
+    if (!ch || ch.mode === mode || !this.auto || !this.probeKbps) return
+    ch.mode = mode
+    const s = this.d.settings.get().stream
+    const cap = this.state.policy?.maxBitrateKbps ?? 0
+    const fromChannel = bitrateForCapacity(ch.capacityKbps, ch.fec, mode, ch.uneven)
+    const next = cap > 0 ? Math.min(fromChannel, cap) : fromChannel
+    const ratio = next / this.probeKbps
+    this.probeKbps = next
+    if (ratio === 1) return
+    this.measuredAuto = profileForBitrate(next, s)
+    // Уже снижали (потери, память о канале) — сохраняем ту же долю, но не выше нового замера.
+    this.auto = profileForBitrate(Math.min(next, Math.max(MIN_BITRATE, Math.round((this.auto.bitrateKbps * ratio) / 500) * 500)), s)
+    this.log(`auto quality: ${this.auto.bitrateKbps} kbps for the ${mode} mode`)
+  }
+
   private tuning(): ClientTuning {
     return CLIENT_TUNING[this.mode()]
   }
@@ -1035,7 +1145,7 @@ export class ClientController extends EventEmitter {
   /** Настройки трансляции для этого хоста: автоподбор, своё качество хоста или общие настройки. */
   private effectiveStream(address: string): StreamSettings {
     const s = this.d.settings.get()
-    if (s.stream.autoQuality && this.auto) return { ...s.stream, ...this.auto }
+    if (this.autoOn && this.auto) return { ...s.stream, ...this.auto }
     return { ...s.stream, ...(s.hostQuality[address] ?? {}) }
   }
 
@@ -1058,6 +1168,7 @@ export class ClientController extends EventEmitter {
       const fromChannel = bitrateForCapacity(udp.capacityKbps, fec, this.mode(), udp.uneven)
       probeKbps = cap > 0 ? Math.min(fromChannel, cap) : fromChannel
       speedMbps = udp.capacityKbps / 1000
+      this.channel = { capacityKbps: udp.capacityKbps, fec, uneven: !!udp.uneven, mode: this.mode() }
       this.send({ t: 'probeResult', capacityKbps: udp.capacityKbps, saturated: udp.saturated })
       this.set({ probe: { kind: 'udp', saturated: udp.saturated, baseLossPct: udp.baseLossPct, uneven: udp.uneven, confirmed: udp.confirmed } })
       const step = (x: StepResult): string => `${Math.round(x.rateKbps / 100) / 10}:${Math.round(x.loss * 100)}%/${x.queueMs}ms`
@@ -1099,12 +1210,13 @@ export class ClientController extends EventEmitter {
     if (this.probeOpening) return this.probeOpening
     const opening = new Promise<ProbeClient | null>((resolve) => {
       const timer = setTimeout(() => {
-        this.tokenWaiter = null
+        // Ожидание могло уже принадлежать новому соединению.
+        if (this.tokenWaiter === waiter) this.tokenWaiter = null
         resolve(null)
       }, 4000)
-      this.tokenWaiter = (token, port) => {
+      const waiter = (token: string, port: number): void => {
         clearTimeout(timer)
-        this.tokenWaiter = null
+        if (this.tokenWaiter === waiter) this.tokenWaiter = null
         if (!token || attempt !== this.attempt) return resolve(null)
         const pc = new ProbeClient(address, port, token)
         void pc.start().then((ok) => {
@@ -1119,6 +1231,7 @@ export class ClientController extends EventEmitter {
           resolve(pc)
         })
       }
+      this.tokenWaiter = waiter
       this.send({ t: 'probeOpen' })
     }).finally(() => {
       if (this.probeOpening === opening) this.probeOpening = null
@@ -1212,7 +1325,7 @@ export class ClientController extends EventEmitter {
    */
   private checkLowerHelped(): void {
     const c = this.lowerCheck
-    if (!c) return
+    if (!c || !this.autoOn) return
     const now = Date.now()
     if (now - c.at < (this.d.lowerCheckMs ?? LOWER_CHECK_MS)) return
     this.lowerCheck = null
@@ -1422,9 +1535,10 @@ export class ClientController extends EventEmitter {
 
   /** Выход из Streamly: закрываем Moonlight и ждём, пока он завершится (иначе останется висеть без нас). */
   async shutdown(): Promise<void> {
-    const proc = this.streamProc
+    // Игрок мог отключиться за секунду до выхода: Moonlight ещё закрывается, и добить его кроме нас некому.
+    const proc = this.streamProc ?? this.closingProc
     this.teardown()
-    this.set({ phase: 'idle', error: undefined, errorDetail: undefined })
+    this.set({ ...CLEARED, phase: 'idle', error: undefined, errorDetail: undefined })
     if (!proc) return
     const exited = await Promise.race([proc.exited.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), 4000))])
     if (!exited) proc.kill()
@@ -1433,14 +1547,14 @@ export class ClientController extends EventEmitter {
   /** Отмена подключения или отключение от стрима. */
   async cancel(): Promise<void> {
     this.teardown()
-    this.set({ phase: 'idle', error: undefined, errorDetail: undefined })
+    this.set({ ...CLEARED, phase: 'idle', error: undefined, errorDetail: undefined })
   }
 
   /** К списку хостов: закрываем и соединение, которое держалось после стрима. */
   async reset(): Promise<void> {
     if (ACTIVE.includes(this.state.phase)) return
     this.teardown()
-    this.set({ phase: 'idle', error: undefined, errorDetail: undefined })
+    this.set({ ...CLEARED, phase: 'idle', error: undefined, errorDetail: undefined })
   }
 
   private teardown(): void {
@@ -1448,6 +1562,7 @@ export class ClientController extends EventEmitter {
     this.awaitingPair = false
     this.admittedAt = null
     this.restartPending = false
+    this.relaunching = false
     if (this.poorTimer) clearTimeout(this.poorTimer)
     this.poorTimer = null
     if (this.autoLowerTimer) clearTimeout(this.autoLowerTimer)
@@ -1488,9 +1603,12 @@ export class ClientController extends EventEmitter {
       else proc.kill()
       this.streamProc = null
       const closing: Promise<unknown> = proc.exited.finally(() => {
-        if (this.closing === closing) this.closing = null
+        if (this.closing !== closing) return
+        this.closing = null
+        this.closingProc = null
       })
       this.closing = closing
+      this.closingProc = proc
       this.send({ t: 'sessionEnded' })
     }
     if (this.ws) {

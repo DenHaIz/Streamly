@@ -41,7 +41,7 @@ import { autoBitrateCap } from '@shared/quality'
 import { HOST_TUNING } from '@shared/modes'
 import { showKey } from '@/components/Hotkeys'
 import { api } from '@/lib/bridge'
-import { Avatar, Button, Modal, riseIn, softSpring, spring, stagger } from '@/components/ui'
+import { Avatar, Button, Collapse, listItem, Modal, Swap } from '@/components/ui'
 import { RadminHelp } from '@/components/RadminBadge'
 import { ErrorCard } from '@/components/ErrorCard'
 
@@ -54,7 +54,6 @@ export function Host() {
   // true, пока запуск запрошен, а хост ещё не ушёл из 'idle' (чтобы не мигала карточка «остановлен»).
   const [starting, setStarting] = useState(false)
   const { t } = useTranslation()
-  const retryLabel = t('common.retry')
 
   const start = (): void => {
     setStarting(true)
@@ -79,41 +78,45 @@ export function Host() {
     firstStart.current = false
   }, [online])
 
-  let body: ReactNode
-  if (!online && host?.phase !== 'running') {
-    body = (
-      <motion.div key="radmin" className="card card-pad center-card" {...fade}>
-        <RadminHelp />
-      </motion.div>
-    )
-  } else if (host?.phase === 'idle' && !starting) {
-    body = <Stopped key="stopped" onStart={start} />
-  } else if (!host || ['idle', 'checking', 'configuring', 'installing'].includes(host.phase)) {
-    body = <SetupProgress key="progress" phase={host?.phase ?? 'checking'} />
-  } else if (host.phase === 'needsInstall') {
-    body = <NeedsInstall key="install" error={host.error} />
-  } else if (host.phase === 'needsCredentials') {
-    body = <Credentials key="creds" />
-  } else if (host.phase === 'error') {
-    body = (
-      <ErrorCard
-        key="error"
-        code={host.error ?? 'unknown'}
-        detail={host.errorDetail}
-        actions={
-          <Button variant="primary" icon={<RotateCw size={16} />} onClick={start} loading={starting}>
-            {retryLabel}
-          </Button>
-        }
-      />
-    )
-  } else {
-    body = <Dashboard key="dash" host={host} />
-  }
-
+  const view =
+    !online && host?.phase !== 'running'
+      ? 'net'
+      : host?.phase === 'idle' && !starting
+        ? 'stopped'
+        : !host || ['idle', 'checking', 'configuring', 'installing'].includes(host.phase)
+          ? 'progress'
+          : host.phase === 'needsInstall'
+            ? 'install'
+            : host.phase === 'needsCredentials'
+              ? 'creds'
+              : host.phase === 'error'
+                ? 'error'
+                : 'dash'
   return (
     <div className="page-inner">
-      <AnimatePresence mode="wait">{body}</AnimatePresence>
+      <Swap k={view}>
+        {view === 'net' && (
+          <div className="card card-pad center-card net-card">
+            <RadminHelp />
+          </div>
+        )}
+        {view === 'stopped' && <Stopped onStart={start} />}
+        {view === 'progress' && <SetupProgress phase={host?.phase ?? 'checking'} />}
+        {view === 'install' && <NeedsInstall error={host?.error} />}
+        {view === 'creds' && <Credentials />}
+        {view === 'error' && (
+          <ErrorCard
+            code={host?.error ?? 'unknown'}
+            detail={host?.errorDetail}
+            actions={
+              <Button variant="primary" size="lg" icon={<RotateCw size={18} />} onClick={start} loading={starting}>
+                {t('common.retry')}
+              </Button>
+            }
+          />
+        )}
+        {view === 'dash' && host && <Dashboard host={host} />}
+      </Swap>
     </div>
   )
 }
@@ -121,7 +124,7 @@ export function Host() {
 function Stopped({ onStart }: { onStart: () => void }) {
   const { t } = useTranslation()
   return (
-    <motion.div className="card card-pad center-card" {...fade}>
+    <div className="card card-pad center-card">
       <div className="setup-orb">
         <Power size={28} />
       </div>
@@ -130,15 +133,8 @@ function Stopped({ onStart }: { onStart: () => void }) {
       <Button variant="primary" size="lg" icon={<Radio size={18} />} onClick={onStart}>
         {t('host.start')}
       </Button>
-    </motion.div>
+    </div>
   )
-}
-
-const fade = {
-  initial: { opacity: 0, y: 16, scale: 0.98 },
-  animate: { opacity: 1, y: 0, scale: 1 },
-  exit: { opacity: 0, y: -10, scale: 0.98 },
-  transition: softSpring
 }
 
 function SetupProgress({ phase }: { phase: HostState['phase'] }) {
@@ -150,7 +146,7 @@ function SetupProgress({ phase }: { phase: HostState['phase'] }) {
   ]
   const current = Math.max(0, steps.findIndex((s) => s.key === phase))
   return (
-    <motion.div className="card card-pad center-card" {...fade}>
+    <div className="card card-pad center-card">
       <div className="setup-orb">
         <div className="setup-orb-ring" />
         <Server size={28} />
@@ -159,18 +155,18 @@ function SetupProgress({ phase }: { phase: HostState['phase'] }) {
         {steps.map((s, i) => {
           const state = i < current ? 'done' : i === current ? 'active' : 'todo'
           return (
-            <motion.div key={s.key} className={`step step-${state}`} initial={{ opacity: 0, x: -12 }} animate={{ opacity: 1, x: 0 }} transition={{ ...spring, delay: i * 0.08 }}>
+            <div key={s.key} className={`step step-${state}`}>
               <span className="step-icon">{state === 'done' ? <Check size={14} /> : state === 'active' ? <span className="spinner" style={{ width: 14, height: 14, borderWidth: 2 }} /> : i + 1}</span>
               {s.label}
-            </motion.div>
+            </div>
           )
         })}
       </div>
       {phase === 'installing' && <p className="muted">{t('host.installHint')}</p>}
       {phase !== 'installing' && (
         <Button
-          variant="ghost"
-          icon={<X size={16} />}
+          size="lg"
+          icon={<X size={18} />}
           onClick={() => {
             useApp.getState().go('home')
             void api().host.stop()
@@ -179,14 +175,14 @@ function SetupProgress({ phase }: { phase: HostState['phase'] }) {
           {t('common.cancel')}
         </Button>
       )}
-    </motion.div>
+    </div>
   )
 }
 
 function NeedsInstall({ error }: { error?: string }) {
   const { t } = useTranslation()
   return (
-    <motion.div className="card card-pad center-card" {...fade}>
+    <div className="card card-pad center-card">
       <div className="setup-orb">
         <Download size={28} />
       </div>
@@ -196,7 +192,7 @@ function NeedsInstall({ error }: { error?: string }) {
       <Button variant="primary" size="lg" icon={<ShieldCheck size={18} />} onClick={() => void api().host.install()}>
         {t('host.install')}
       </Button>
-    </motion.div>
+    </div>
   )
 }
 
@@ -228,9 +224,8 @@ function Credentials() {
     }
   }
   return (
-    <motion.form
+    <form
       className="card card-pad center-card"
-      {...fade}
       onSubmit={(e) => {
         e.preventDefault()
         void submit()
@@ -253,18 +248,12 @@ function Credentials() {
           value={pass}
           onChange={(e) => setPass(e.target.value)}
         />
-        <AnimatePresence>
-          {bad && (
-            <motion.div className="pill pill-danger" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 26 }} exit={{ opacity: 0, height: 0 }} style={{ overflow: 'hidden' }}>
-              {t(bad === 'wrong' ? 'host.wrongCredentials' : 'host.apolloSilent')}
-            </motion.div>
-          )}
-        </AnimatePresence>
+        {bad && <div className="form-error">{t(bad === 'wrong' ? 'host.wrongCredentials' : 'host.apolloSilent')}</div>}
       </div>
       <Button type="submit" variant="primary" size="lg" loading={busy} disabled={!user || !pass}>
         {t('host.signIn')}
       </Button>
-    </motion.form>
+    </form>
   )
 }
 
@@ -272,11 +261,8 @@ function CopyAddress({ address }: { address: string }) {
   const { t } = useTranslation()
   const [copied, setCopied] = useState(false)
   return (
-    <motion.button
+    <button
       className="address"
-      whileHover={{ scale: 1.02 }}
-      whileTap={{ scale: 0.97 }}
-      transition={spring}
       onClick={() => {
         void api().copyText(address)
         setCopied(true)
@@ -285,19 +271,8 @@ function CopyAddress({ address }: { address: string }) {
       title={t('common.copy')}
     >
       <span className="address-ip">{address}</span>
-      <AnimatePresence mode="wait" initial={false}>
-        <motion.span
-          key={copied ? 'ok' : 'copy'}
-          className={`address-icon ${copied ? 'ok' : ''}`}
-          initial={{ scale: 0.4, opacity: 0 }}
-          animate={{ scale: 1, opacity: 1 }}
-          exit={{ scale: 0.4, opacity: 0 }}
-          transition={spring}
-        >
-          {copied ? <Check size={16} /> : <Copy size={16} />}
-        </motion.span>
-      </AnimatePresence>
-    </motion.button>
+      <span className={`address-icon ${copied ? 'ok' : ''}`}>{copied ? <Check size={18} /> : <Copy size={18} />}</span>
+    </button>
   )
 }
 
@@ -305,7 +280,7 @@ function SlotMeter({ used, max }: { used: number; max: number }) {
   return (
     <div className="slots">
       {Array.from({ length: max }, (_, i) => (
-        <motion.span key={i} className={`slot ${i < used ? 'on' : ''}`} initial={false} animate={{ scale: i < used ? 1 : 0.85 }} transition={spring} />
+        <span key={i} className={`slot ${i < used ? 'on' : ''}`} />
       ))}
     </div>
   )
@@ -341,7 +316,7 @@ function Dashboard({ host }: { host: HostState }) {
     void api().host.stop()
   }
   return (
-    <motion.div {...fade} transition={softSpring}>
+    <div>
       <div className="page-header">
         <h1 className="page-title">{t('host.title')}</h1>
         <span className="pill pill-danger">
@@ -349,37 +324,19 @@ function Dashboard({ host }: { host: HostState }) {
           {t('host.live')}
         </span>
         <div className="spacer" />
-        <div className="host-actions">
-          <Button variant="ghost" icon={<Stethoscope size={16} />} title={t('host.selfCheck')} aria-label={t('host.selfCheck')} onClick={() => useApp.getState().openDiag({ mode: 'host' })}>
-            <span className="btn-label collapsible">{t('host.selfCheck')}</span>
-          </Button>
-          {host.players.length > 0 && (
-            <Button
-              variant={host.inputPaused ? 'primary' : 'ghost'}
-              icon={<Hand size={16} />}
-              title={`${host.inputPaused ? t('host.resumeInput') : t('host.pauseInput')}${pauseKey ? ` (${pauseKey})` : ''}`}
-              aria-label={host.inputPaused ? t('host.resumeInput') : t('host.pauseInput')}
-              onClick={() => void api().host.setInputPaused(!host.inputPaused)}
-            >
-              <span className="btn-label collapsible">{host.inputPaused ? t('host.resumeInput') : t('host.pauseInput')}</span>
-            </Button>
-          )}
-          <Button icon={<Send size={16} />} title={t('host.invite')} aria-label={t('host.invite')} onClick={() => void invite()}>
-            <span className="btn-label collapsible">{t('host.invite')}</span>
-          </Button>
-          {host.players.length > 1 && (
-            <Button icon={<UserMinus size={16} />} onClick={() => setConfirmKickAll(true)}>
-              {t('host.kickAll')}
-            </Button>
-          )}
-          <Button variant="danger" icon={<Power size={16} />} loading={stopping} onClick={() => (host.players.length ? setConfirmStop(true) : stop())}>
-            {t('host.stop')}
-          </Button>
-        </div>
+        <Button variant="ghost" size="lg" icon={<Stethoscope size={18} />} onClick={() => useApp.getState().openDiag({ mode: 'host' })}>
+          {t('host.selfCheck')}
+        </Button>
+        <Button variant="primary" size="lg" icon={<Send size={18} />} onClick={() => void invite()}>
+          {t('host.invite')}
+        </Button>
+        <Button variant="danger-solid" size="lg" icon={<Power size={18} />} loading={stopping} onClick={() => (host.players.length ? setConfirmStop(true) : stop())}>
+          {t('host.stop')}
+        </Button>
       </div>
 
-      <motion.div className="host-grid" variants={stagger} initial="hidden" animate="show">
-        <motion.div variants={riseIn} className="card card-pad address-card">
+      <div className="host-grid">
+        <div className="card card-pad address-card">
           <div className="section-title">{t('host.yourAddress')}</div>
           {host.addresses && host.addresses.length > 1 ? (
             // Хост в нескольких сетях: друг берёт адрес той сети, в которой он сам.
@@ -399,8 +356,8 @@ function Dashboard({ host }: { host: HostState }) {
           <p className="faint" style={{ margin: '10px 0 0', fontSize: 'var(--fs-sm)' }}>
             {t('host.addressHint')}
           </p>
-        </motion.div>
-        <motion.div variants={riseIn} className="card card-pad slots-card">
+        </div>
+        <div className="card card-pad slots-card">
           <div className="section-title">
             <Users size={14} />
             {t('host.players')}
@@ -424,104 +381,90 @@ function Dashboard({ host }: { host: HostState }) {
               })}
             </div>
           )}
-        </motion.div>
-      </motion.div>
+        </div>
+      </div>
 
-      <AnimatePresence>
-        {/* XInput в Windows видит не больше 4 Xbox-геймпадов: один обычно у самого хоста. */}
-        {host.players.filter((p) => p.perms.gamepad).length + 1 > 4 && (
-          <motion.div className="card warn-card" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}>
-            <Gamepad2 size={18} />
-            <span style={{ flex: 1 }}>{t('host.padLimit')}</span>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      <AnimatePresence>
-        {!host.gamepadDriver && (
-          <motion.div className="card warn-card" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}>
-            <TriangleAlert size={18} />
-            <span style={{ flex: 1 }}>{t('host.noGamepadDriver')}</span>
-            <GamepadDriverButton />
+      {/* XInput в Windows видит не больше 4 Xbox-геймпадов: один обычно у самого хоста. */}
+      <Notice show={host.players.filter((p) => p.perms.gamepad).length + 1 > 4} icon={<Gamepad2 size={18} />}>
+        {t('host.padLimit')}
+      </Notice>
+      <Notice
+        show={!host.gamepadDriver}
+        icon={<TriangleAlert size={18} />}
+        actions={
+          <>
             <Button size="sm" variant="ghost" onClick={() => void api().openExternal(VIGEM_URL)}>
               {t('host.getDriver')}
             </Button>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      <AnimatePresence>
-        {host.inputPaused && (
-          <motion.div className="card warn-card" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}>
-            <Hand size={18} />
-            <span style={{ flex: 1 }}>{t('host.pausedBanner', { key: pauseKey ? ` (${pauseKey})` : '' })}</span>
-            <Button size="sm" variant="primary" onClick={() => void api().host.setInputPaused(false)}>
-              {t('host.resumeInput')}
-            </Button>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      <AnimatePresence>
-        {host.apolloDown && (
-          <motion.div key="apollo" className="card warn-card" style={{ overflow: 'hidden' }} initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}>
-            <span className="spinner" style={{ width: 16, height: 16, borderWidth: 2 }} />
-            <span style={{ flex: 1 }}>{t('host.apolloDown')}</span>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      <AnimatePresence>
-        {host.wrongGpu && (
-          <motion.div key="gpu" className="card warn-card" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}>
-            <Cpu size={18} />
-            <span style={{ flex: 1 }}>{t('host.wrongGpu', { gpu: host.wrongGpu.better, encoder: t(`host.encoders.${host.wrongGpu.encoderVendor}`) })}</span>
-          </motion.div>
-        )}
-        {!host.wrongGpu && host.encoder?.vendor === 'software' && (
-          <motion.div key="sw" className="card warn-card" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}>
-            <Cpu size={18} />
-            <span style={{ flex: 1 }}>{t('host.softwareEncoder')}</span>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
+            <GamepadDriverButton />
+          </>
+        }
+      >
+        {t('host.noGamepadDriver')}
+      </Notice>
+      <Notice
+        show={host.inputPaused}
+        icon={<Hand size={18} />}
+        actions={
+          <Button size="sm" variant="primary" onClick={() => void api().host.setInputPaused(false)}>
+            {t('host.resumeInput')}
+          </Button>
+        }
+      >
+        {t('host.pausedBanner', { key: pauseKey ? ` (${pauseKey})` : '' })}
+      </Notice>
+      <Notice show={!!host.apolloDown} icon={<span className="spinner" />}>
+        {t('host.apolloDown')}
+      </Notice>
+      <Notice show={!!host.wrongGpu || host.encoder?.vendor === 'software'} icon={<Cpu size={18} />}>
+        {host.wrongGpu ? t('host.wrongGpu', { gpu: host.wrongGpu.better, encoder: t(`host.encoders.${host.wrongGpu.encoderVendor}`) }) : t('host.softwareEncoder')}
+      </Notice>
       <AudioBanner host={host} />
+      <Notice show={!!host.pendingRestart} info icon={<Info size={18} />}>
+        {t('host.pendingRestart')}
+      </Notice>
 
-      <AnimatePresence>
-        {host.pendingRestart && (
-          <motion.div className="card warn-card info" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}>
-            <Info size={18} />
-            <span style={{ flex: 1 }}>{t('host.pendingRestart')}</span>
-          </motion.div>
+      <Collapse open={host.requests.length > 0}>
+        <div className="section-head">
+          <div className="section-title">
+            <UserPlus size={14} />
+            {t('host.requests')}
+          </div>
+        </div>
+        <div className="list">
+          <AnimatePresence initial={false}>
+            {host.requests.map((r) => (
+              <RequestCard key={r.id} r={r} />
+            ))}
+          </AnimatePresence>
+        </div>
+      </Collapse>
+
+      {/* Управление всеми сразу — у списка игроков, а не в общей шапке: там кнопки не помещались. */}
+      <div className="section-head">
+        <div className="section-title">{t('host.players')}</div>
+        <div className="spacer" />
+        {host.players.length > 0 && (
+          <Button
+            size="sm"
+            variant={host.inputPaused ? 'primary' : 'default'}
+            icon={<Hand size={16} />}
+            title={pauseKey || undefined}
+            onClick={() => void api().host.setInputPaused(!host.inputPaused)}
+          >
+            {host.inputPaused ? t('host.resumeInput') : t('host.pauseInput')}
+          </Button>
         )}
-      </AnimatePresence>
-
-      <AnimatePresence initial={false}>
-        {host.requests.length > 0 && (
-          <motion.section initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} transition={softSpring}>
-            <div className="section-title" style={{ marginTop: 22 }}>
-              <UserPlus size={14} />
-              {t('host.requests')}
-            </div>
-            <div className="list">
-              <AnimatePresence initial={false}>
-                {host.requests.map((r) => (
-                  <RequestCard key={r.id} r={r} />
-                ))}
-              </AnimatePresence>
-            </div>
-          </motion.section>
+        {host.players.length > 1 && (
+          <Button size="sm" variant="danger" icon={<UserMinus size={16} />} onClick={() => setConfirmKickAll(true)}>
+            {t('host.kickAll')}
+          </Button>
         )}
-      </AnimatePresence>
-
-      <div className="section-title" style={{ marginTop: 22 }}>
-        {t('host.players')}
       </div>
       <div className="players">
         <AnimatePresence initial={false} mode="popLayout">
           {host.players.length === 0 ? (
-            <motion.div key="empty" className="card empty" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+            <motion.div key="empty" className="card empty" {...listItem}>
               <div className="empty-icon">
                 <Users size={26} />
               </div>
@@ -539,7 +482,7 @@ function Dashboard({ host }: { host: HostState }) {
         <p className="muted">{t('host.stopConfirm')}</p>
         <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
           <Button onClick={() => setConfirmStop(false)}>{t('common.cancel')}</Button>
-          <Button variant="danger" icon={<Power size={16} />} onClick={stop}>
+          <Button variant="danger-solid" icon={<Power size={16} />} onClick={stop}>
             {t('host.stop')}
           </Button>
         </div>
@@ -551,7 +494,7 @@ function Dashboard({ host }: { host: HostState }) {
         <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
           <Button onClick={() => setConfirmKickAll(false)}>{t('common.cancel')}</Button>
           <Button
-            variant="danger"
+            variant="danger-solid"
             icon={<UserMinus size={16} />}
             onClick={() => {
               setConfirmKickAll(false)
@@ -562,7 +505,24 @@ function Dashboard({ host }: { host: HostState }) {
           </Button>
         </div>
       </Modal>
-    </motion.div>
+    </div>
+  )
+}
+
+/** Полоса-предупреждение на экране хоста: раскрывается и сворачивается, не дёргая карточки под ней. */
+function Notice({ show, info, icon, actions, children }: { show: boolean; info?: boolean; icon: ReactNode; actions?: ReactNode; children: ReactNode }) {
+  // Пока полоса сворачивается, на ней прежний текст.
+  const last = useRef({ info, icon, actions, children })
+  if (show) last.current = { info, icon, actions, children }
+  const c = last.current
+  return (
+    <Collapse open={show}>
+      <div className={`card warn-card ${c.info ? 'info' : ''}`}>
+        {c.icon}
+        <div className="warn-text-main">{c.children}</div>
+        {c.actions}
+      </div>
+    </Collapse>
   )
 }
 
@@ -581,10 +541,7 @@ export const RequestCard = memo(function RequestCard({ r }: { r: JoinRequestView
     <motion.div
       layout="position"
       className="card request"
-      initial={{ opacity: 0, y: -12, scale: 0.97 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      exit={{ opacity: 0, x: 40, scale: 0.97 }}
-      transition={softSpring}
+      {...listItem}
     >
       <div className="request-ring">
         <Avatar name={r.nickname} />
@@ -592,27 +549,27 @@ export const RequestCard = memo(function RequestCard({ r }: { r: JoinRequestView
       <div className="request-info">
         <div className="player-name">
           <span className="name-text">{r.nickname}</span>
+        </div>
+        <div className="request-from">
+          {r.address}
           {!r.known && (
-            <span className="pill pill-warning" style={{ height: 20, fontSize: 'var(--fs-xs)' }} title={t('host.newDeviceHint')}>
+            <span className="pill pill-warning tag" title={t('host.newDeviceHint')}>
               {t('host.newDevice')}
             </span>
           )}
         </div>
-        <div className="faint" style={{ fontSize: 'var(--fs-sm)' }}>
-          {r.address}
-        </div>
       </div>
       <div className="request-actions">
-        <Button size="sm" variant="ghost" icon={<X size={15} />} disabled={busy} onClick={() => respond('deny')} title={t('host.deny')} aria-label={t('host.deny')}>
+        <Button variant="danger" icon={<X size={17} />} disabled={busy} onClick={() => respond('deny')} title={t('host.deny')} aria-label={t('host.deny')}>
           <span className="collapsible">{t('host.deny')}</span>
         </Button>
-        <Button size="sm" variant="ghost" icon={<Tv size={15} />} disabled={busy} onClick={() => respond('spectate')} title={t('host.spectateHint')} aria-label={t('host.spectate')}>
+        <Button icon={<Tv size={17} />} disabled={busy} onClick={() => respond('spectate')} title={t('host.spectateHint')} aria-label={t('host.spectate')}>
           <span className="collapsible">{t('host.spectate')}</span>
         </Button>
-        <Button size="sm" icon={<ShieldCheck size={15} />} disabled={busy} onClick={() => respond('trust')} title={t('host.trust')} aria-label={t('host.trust')}>
+        <Button icon={<ShieldCheck size={17} />} disabled={busy} onClick={() => respond('trust')} title={t('host.trust')} aria-label={t('host.trust')}>
           <span className="collapsible">{t('host.trust')}</span>
         </Button>
-        <Button size="sm" variant="success" icon={<Check size={15} />} disabled={busy} onClick={() => respond('allow')}>
+        <Button variant="success" icon={<Check size={17} />} disabled={busy} onClick={() => respond('allow')}>
           {t('host.allow')}
         </Button>
       </div>
@@ -623,35 +580,38 @@ export const RequestCard = memo(function RequestCard({ r }: { r: JoinRequestView
 function PermToggle({ on, selfOff, icon, label, onClick }: { on: boolean; selfOff?: boolean; icon: ReactNode; label: string; onClick: () => void }) {
   const { t } = useTranslation()
   return (
-    <motion.button
+    <button
       className={`perm ${on ? 'on' : ''} ${on && selfOff ? 'self-off' : ''}`}
       onClick={onClick}
-      whileTap={{ scale: 0.92 }}
-      transition={spring}
       aria-pressed={on}
       title={on && selfOff ? t('host.selfOffHint', { what: label.toLowerCase() }) : label}
     >
-      <motion.span className="perm-icon" animate={{ rotate: on ? 0 : -8, scale: on ? 1 : 0.92 }} transition={spring}>
-        {icon}
-      </motion.span>
+      <span className="perm-icon">{icon}</span>
       <span>{label}</span>
-      <motion.span className="perm-led" animate={{ opacity: on ? 1 : 0.25, scale: on ? 1 : 0.7 }} transition={spring} />
-    </motion.button>
+      <span className="perm-led" />
+    </button>
   )
 }
 
-/** Меню действий игрока: передать управление, зритель, геймпад. */
+/**
+ * Меню действий игрока: передать управление, зритель, геймпад.
+ * Открывается поверх всего окна (popover) и само выбирает, вниз или вверх: внутри карточки оно удлиняло бы страницу
+ * и та прыгала бы при открытии и закрытии.
+ */
 function PlayerMenu({ p }: { p: PlayerView }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
+  const menu = useRef<HTMLDivElement>(null)
   // Самый маленький номер геймпада среди игроков (первый — обычно геймпад самого хоста).
   const firstPad = useApp((s) => Math.min(99, ...(s.host?.players ?? []).map((x) => x.padSlot ?? 99)))
   useEffect(() => {
-    if (!open) return
+    const pop = menu.current
+    if (!open || !pop) return
+    pop.showPopover()
     // Фокус на первый пункт: меню доступно с клавиатуры.
-    root.current?.querySelector<HTMLButtonElement>('.menu-item')?.focus()
+    pop.querySelector<HTMLButtonElement>('.menu-item')?.focus({ preventScroll: true })
     const onDown = (e: MouseEvent): void => {
       if (!root.current?.contains(e.target as Node)) setOpen(false)
     }
@@ -683,6 +643,7 @@ function PlayerMenu({ p }: { p: PlayerView }) {
       window.removeEventListener('mousedown', onDown)
       window.removeEventListener('keydown', onKey, true)
       el?.removeEventListener('focusout', onFocusOut)
+      if (pop.isConnected) pop.hidePopover()
     }
   }, [open])
   const spectator = !p.perms.keyboard && !p.perms.mouse && !p.perms.gamepad
@@ -726,49 +687,36 @@ function PlayerMenu({ p }: { p: PlayerView }) {
   ]
   return (
     <div className="player-menu" ref={root}>
-      <motion.button
+      <button
         ref={trigger}
-        className="btn btn-ghost icon-btn"
+        className="btn icon-btn"
         onClick={() => setOpen(!open)}
         title={t('host.playerActions')}
         aria-label={t('host.playerActions')}
         aria-expanded={open}
         aria-haspopup="menu"
-        whileHover={{ scale: 1.08 }}
-        whileTap={{ scale: 0.9 }}
       >
-        <MoreHorizontal size={17} />
-      </motion.button>
-      <AnimatePresence>
-        {open && (
-          <motion.div
-            className="menu-popover card"
-            role="menu"
-            initial={{ opacity: 0, y: -6, scale: 0.97 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: -4, scale: 0.98 }}
-            transition={{ duration: 0.14 }}
-          >
-            {items
-              .filter((i) => !i.hidden)
-              .map((i) => (
-                <button
-                  key={i.label}
-                  role="menuitem"
-                  className="menu-item"
-                  title={i.hint}
-                  onClick={() => {
-                    setOpen(false)
-                    i.run()
-                  }}
-                >
-                  {i.icon}
-                  <span>{i.label}</span>
-                </button>
-              ))}
-          </motion.div>
-        )}
-      </AnimatePresence>
+        <MoreHorizontal size={18} />
+      </button>
+      <div ref={menu} popover="manual" className="menu-popover card" role="menu">
+        {items
+          .filter((i) => !i.hidden)
+          .map((i) => (
+            <button
+              key={i.label}
+              role="menuitem"
+              className="menu-item"
+              title={i.hint}
+              onClick={() => {
+                setOpen(false)
+                i.run()
+              }}
+            >
+              {i.icon}
+              <span>{i.label}</span>
+            </button>
+          ))}
+      </div>
     </div>
   )
 }
@@ -783,10 +731,7 @@ export const PlayerCard = memo(function PlayerCard({ p, ref }: { p: PlayerView; 
       ref={ref}
       layout="position"
       className="card player"
-      initial={{ opacity: 0, scale: 0.9, y: 16 }}
-      animate={{ opacity: 1, scale: 1, y: 0 }}
-      exit={{ opacity: 0, scale: 0.9, transition: { duration: 0.2 } }}
-      transition={softSpring}
+      {...listItem}
     >
       <div className="player-head">
         <Avatar name={p.nickname} />
@@ -795,67 +740,68 @@ export const PlayerCard = memo(function PlayerCard({ p, ref }: { p: PlayerView; 
             <span className="name-text">{p.nickname}</span>
             {p.trusted && <ShieldCheck size={14} className="trusted-icon" aria-label={t('host.trusted')} />}
           </div>
-          <span className={`pill ${tone}`} style={{ height: 22, marginTop: 4 }}>
-            {(p.status === 'pairing' || p.status === 'connecting' || p.status === 'reconnecting') && <span className="spinner" style={{ width: 10, height: 10, borderWidth: 2 }} />}
-            {p.status === 'streaming' && <span className="dot pulse" />}
-            {t(`host.status.${p.status}`)}
-          </span>
-          {p.rttMs !== undefined && <RttBadge ms={p.rttMs} />}
-          <div className="player-tags">
-            <AnimatePresence initial={false}>
-              {p.padSlot !== undefined && (
-                <motion.span key="pad" className="pill pill-accent tag" initial={{ opacity: 0, scale: 0.8 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.8 }} title={t('host.padSlotHint')}>
-                  <Gamepad2 size={11} />
-                  {t('host.padSlot', { n: p.padSlot })}
-                </motion.span>
-              )}
-              {spectator && (
-                <motion.span key="spec" className="pill tag" initial={{ opacity: 0, scale: 0.8 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.8 }}>
-                  <Tv size={11} />
-                  {t('host.spectator')}
-                </motion.span>
-              )}
-              {p.poorNetwork && p.status !== 'reconnecting' && (
-                <motion.span key="net" className="pill pill-warning tag" initial={{ opacity: 0, scale: 0.8 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.8 }} title={t('host.poorNetworkHint')}>
-                  <WifiOff size={11} />
-                  {t('host.poorNetwork')}
-                </motion.span>
-              )}
-              {p.muteChat && (
-                <motion.span key="chat" className="pill tag" initial={{ opacity: 0, scale: 0.8 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.8 }} title={t('host.muteChatHint')}>
-                  <Headphones size={11} />
-                  {t('host.muteChat')}
-                </motion.span>
-              )}
-            </AnimatePresence>
+          <div className="player-status">
+            <span className={`pill tag ${tone}`}>
+              {(p.status === 'pairing' || p.status === 'connecting' || p.status === 'reconnecting') && <span className="spinner" style={{ width: 10, height: 10, borderWidth: 2 }} />}
+              {p.status === 'streaming' && <span className="dot pulse" />}
+              {t(`host.status.${p.status}`)}
+            </span>
+            {p.rttMs !== undefined && <RttBadge ms={p.rttMs} />}
           </div>
         </div>
         <PlayerMenu p={p} />
-        <motion.button className="btn btn-ghost icon-btn kick" onClick={() => void api().host.kick(p.deviceId)} title={t('host.kick')} aria-label={t('host.kick')} whileHover={{ scale: 1.08 }} whileTap={{ scale: 0.9 }}>
-          <UserMinus size={17} />
-        </motion.button>
+        <button className="btn btn-danger icon-btn" onClick={() => void api().host.kick(p.deviceId)} title={t('host.kick')} aria-label={t('host.kick')}>
+          <UserMinus size={18} />
+        </button>
       </div>
-      <AnimatePresence initial={false}>
-        {p.inputRequest && (
-          <motion.div className="input-request" style={{ overflow: 'hidden' }} initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} transition={softSpring}>
-            <Hand size={15} />
-            <span style={{ flex: 1 }}>
-              {t('host.asksFor', {
-                what: (['keyboard', 'mouse', 'gamepad'] as const)
-                  .filter((k) => p.inputRequest?.[k])
-                  .map((k) => t(`host.${k}`).toLowerCase())
-                  .join(', ')
-              })}
+      {/* Метки — строкой на всю ширину карточки: в узкой колонке рядом с кнопками они вставали столбиком. */}
+      <div className="player-tags">
+        <>
+          {p.padSlot !== undefined && (
+            <span className="pill pill-accent tag" title={t('host.padSlotHint')}>
+              <Gamepad2 size={11} />
+              {t('host.padSlot', { n: p.padSlot })}
             </span>
-            <Button size="sm" variant="ghost" onClick={() => void api().host.respondInput(p.deviceId, false)}>
-              {t('host.deny')}
-            </Button>
-            <Button size="sm" variant="success" onClick={() => void api().host.respondInput(p.deviceId, true)}>
-              {t('host.give')}
-            </Button>
-          </motion.div>
-        )}
-      </AnimatePresence>
+          )}
+          {spectator && (
+            <span className="pill tag">
+              <Tv size={11} />
+              {t('host.spectator')}
+            </span>
+          )}
+          {p.poorNetwork && p.status !== 'reconnecting' && (
+            <span className="pill pill-warning tag" title={t('host.poorNetworkHint')}>
+              <WifiOff size={11} />
+              {t('host.poorNetwork')}
+            </span>
+          )}
+          {p.muteChat && (
+            <span className="pill tag" title={t('host.muteChatHint')}>
+              <Headphones size={11} />
+              {t('host.muteChat')}
+            </span>
+          )}
+        </>
+      </div>
+      <Collapse open={!!p.inputRequest}>
+        <div className="input-request">
+          <Hand size={16} />
+          <span style={{ flex: 1 }}>
+            {t('host.asksFor', {
+              what: (['keyboard', 'mouse', 'gamepad'] as const)
+                .filter((k) => p.inputRequest?.[k])
+                .map((k) => t(`host.${k}`).toLowerCase())
+                .join(', ')
+            })}
+          </span>
+          <Button size="sm" variant="danger" onClick={() => void api().host.respondInput(p.deviceId, false)}>
+            {t('host.deny')}
+          </Button>
+          <Button size="sm" variant="success" onClick={() => void api().host.respondInput(p.deviceId, true)}>
+            {t('host.give')}
+          </Button>
+        </div>
+      </Collapse>
       <div className="perms">
         <PermToggle on={p.perms.keyboard} selfOff={p.selfOff.keyboard} icon={<Keyboard size={17} />} label={t('host.keyboard')} onClick={() => toggle('keyboard')} />
         <PermToggle on={p.perms.mouse} selfOff={p.selfOff.mouse} icon={<Mouse size={17} />} label={t('host.mouse')} onClick={() => toggle('mouse')} />
@@ -885,14 +831,9 @@ function AudioBanner({ host }: { host: HostState }) {
     text = t(`host.chatUnavailable.${a.unavailable}`)
   }
   return (
-    <AnimatePresence>
-      {tone && (
-        <motion.div key={tone + text} className={`card warn-card ${tone === 'ok' ? 'info' : ''}`} initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}>
-          <Headphones size={18} />
-          <span style={{ flex: 1 }}>{text}</span>
-        </motion.div>
-      )}
-    </AnimatePresence>
+    <Notice show={!!tone} info={tone === 'ok'} icon={<Headphones size={18} />}>
+      {text}
+    </Notice>
   )
 }
 
@@ -900,7 +841,7 @@ function AudioBanner({ host }: { host: HostState }) {
 export function RttBadge({ ms }: { ms: number }) {
   const { t } = useTranslation()
   const tone = ms <= 40 ? 'good' : ms <= 80 ? 'mid' : 'bad'
-  return <span className={`rtt ${tone} faint`} style={{ fontSize: 'var(--fs-xs)', marginLeft: 8 }}>{t('host.latency', { ms })}</span>
+  return <span className={`rtt ${tone} faint`} style={{ fontSize: 'var(--fs-xs)' }}>{t('host.latency', { ms })}</span>
 }
 
 /** Установка ViGEmBus в одно нажатие (скрипт Apollo с правами администратора). */

@@ -17,6 +17,7 @@ import {
   QUEUE_LIMIT_MS,
   stepDurationMs,
   stepOk,
+  stepRandom,
   type ProbeOutcome,
   type ProbeSample,
   type StepResult
@@ -351,7 +352,7 @@ export async function measureChannel(
     best = { ...best!, outcome: { ...best!.outcome, retried: true, firstKbps: first.outcome.capacityKbps } }
   }
   if (!best || cancelled()) return best?.outcome ?? null
-  let out: ProbeOutcome = { ...best.outcome, uneven: isUneven(best.outcome) }
+  let out: ProbeOutcome = { ...best.outcome, uneven: isUneven(best.outcome) || !!best.outcome.randomLoss }
   if (!opts.share) return out
   const share = opts.share(!!out.uneven)
   for (let k = 0; k < CONFIRMS && used < PROBE_MAX_STEPS; k++, used++) {
@@ -409,7 +410,7 @@ async function runSteps(
       continue
     }
     results.push(res)
-    if (res.received === 0 || !stepOk(res, results[0].loss)) break
+    if (res.received === 0 || !(stepOk(res, results[0].loss) || (results.length > 1 && stepRandom(res, results[0].loss)))) break
     // Хост ограничил скорость (кто-то уже играет): выше мерить нечем.
     if (r.kbps < rates[i]) break
   }

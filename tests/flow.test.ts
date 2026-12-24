@@ -152,7 +152,9 @@ class FakeMoonlight implements MoonlightLike {
   drop: () => void = () => undefined
   /** Строка в выводе текущего Moonlight (например, «Connection status update: 1»). */
   say: (line: string) => void = () => undefined
-  stream(_host: string, settings: StreamSettings): MoonlightProcess {
+  lastHost?: string
+  stream(host: string, settings: StreamSettings): MoonlightProcess {
+    this.lastHost = host
     this.lastStream = settings
     this.streams++
     const c = this.myClient()
@@ -768,6 +770,55 @@ describe('host ↔ client flow', () => {
     expect(settings.get().netMemory['127.0.0.1']).toBeUndefined()
   }, 40000)
 
+  it('the channel drops in the middle of a game: restarts once, measures it again and takes what fits', async () => {
+    const { host, makeClient } = setup()
+    cleanups.push(() => host.stop())
+    await host.start()
+    const { client, settings, moonlight } = makeClient('Вася', { extra: { pingIntervalMs: 600_000 } })
+    settings.update({ stream: { autoQuality: true } })
+    const capacity = [60_000, 10_500]
+    ;(client as unknown as { measureUdp: () => Promise<object> }).measureUdp = async () => ({ capacityKbps: capacity.shift() ?? 0, saturated: true, baseLossPct: 0, steps: [], confirmed: true, uneven: false })
+    cleanups.push(() => client.cancel())
+    await joined(host, client)
+    expect(moonlight.lastStream?.bitrateKbps).toBe(20000)
+    const watch = (client as unknown as { watch: { add(at: number, rtt: number | null): void } }).watch
+    for (let i = 0; i < 20; i++) watch.add(performance.now() - 4000 + i * 100, 5)
+    const pump = setInterval(() => watch.add(performance.now(), moonlight.streams === 1 ? 155 : 5), 100)
+    try {
+      moonlight.say('00:01:02 - SDL Info (0): Connection status update: 1')
+      await waitFor(() => moonlight.streams === 2 && client.getState().phase === 'streaming' && !client.getState().restarting, 9000)
+      expect(capacity).toEqual([])
+      expect(moonlight.lastStream?.bitrateKbps).toBe(7000)
+      expect(client.getState().autoLowered).toBe(true)
+      // Цель подъёма — прежняя, а в память о канале разовый провал не идёт.
+      expect((client as unknown as { measuredAuto: { bitrateKbps: number } }).measuredAuto.bitrateKbps).toBe(20000)
+      expect(settings.get().netMemory['127.0.0.1']).toBeUndefined()
+    } finally {
+      clearInterval(pump)
+    }
+  }, 25000)
+
+  it('the network comes back after a long gap: restarts at once instead of waiting for Moonlight to give up', async () => {
+    const { host, makeClient } = setup()
+    cleanups.push(() => host.stop())
+    await host.start()
+    const { client, moonlight } = makeClient('Вася', { extra: { pingIntervalMs: 600_000 } })
+    cleanups.push(() => client.cancel())
+    await joined(host, client)
+    const c = client as unknown as { watch: { add(at: number, rtt: number | null): void }; streamStartedAt: number }
+    c.streamStartedAt = Date.now() - 60_000
+    const now = performance.now()
+    for (let i = 0; i < 20; i++) c.watch.add(now - 12_000 + i * 200, 5)
+    for (let i = 0; i < 30; i++) c.watch.add(now - 7000 + i * 200, null)
+    await new Promise((r) => setTimeout(r, 1500))
+    expect(moonlight.streams).toBe(1)
+    for (let i = 0; i < 4; i++) c.watch.add(performance.now() + i, 6)
+    await waitFor(() => moonlight.streams === 2 && client.getState().phase === 'streaming' && !client.getState().reconnecting, 5000)
+    // Тот же обрыв второй раз не считается.
+    await new Promise((r) => setTimeout(r, 1500))
+    expect(moonlight.streams).toBe(2)
+  }, 20000)
+
   it('lowers the quality when Moonlight keeps losing frames and remembers it for this host', async () => {
     const { host, makeClient } = setup()
     cleanups.push(() => host.stop())
@@ -835,6 +886,125 @@ describe('host ↔ client flow', () => {
     await new Promise((r) => setTimeout(r, 1500))
     expect(moonlight.streams).toBe(3)
   }, 30000)
+
+  it('losses at a high bitrate: goes straight to 20 Mbit/s and does not come back to what failed', async () => {
+    const { host, hostSettings, makeClient } = setup()
+    hostSettings.update({ host: { maxBitrateKbps: 60000 } })
+    cleanups.push(() => host.stop())
+    await host.start()
+    const { client, settings, moonlight } = makeClient('Вася', { extra: { autoLowerAfterMs: 1500, lowerCheckMs: 3000 } })
+    settings.update({ stream: { autoQuality: true } })
+    cleanups.push(() => client.cancel())
+    await joined(host, client)
+    // Замер по локальной сети зависит от нагрузки на ПК: битрейт задаём сами.
+    const c = client as unknown as { auto: { bitrateKbps: number }; measuredAuto: { bitrateKbps: number }; state: { active: { bitrateKbps: number } } }
+    c.auto = { ...c.auto, bitrateKbps: 60000 }
+    c.measuredAuto = { ...c.measuredAuto, bitrateKbps: 60000 }
+    c.state.active = { ...c.state.active, bitrateKbps: 60000 }
+    const spells = async (n: number): Promise<void> => {
+      for (let i = 0; i < n; i++) {
+        moonlight.say('00:01:02 - SDL Info (0): Connection status update: 1')
+        await new Promise((r) => setTimeout(r, 700))
+        moonlight.say('00:01:03 - SDL Info (0): Connection status update: 0')
+        await new Promise((r) => setTimeout(r, 300))
+      }
+    }
+    await spells(3)
+    await waitFor(() => moonlight.streams === 2 && client.getState().phase === 'streaming' && !client.getState().restarting, 5000)
+    expect(moonlight.lastStream?.bitrateKbps).toBe(20000)
+    expect(c.measuredAuto.bitrateKbps).toBe(42000)
+    // И на 20 Мбит/с потери: линия плохая, но к 60 не возвращаемся.
+    await spells(3)
+    await waitFor(() => !!client.getState().lossNotBitrate, 5000)
+    expect(moonlight.streams).toBe(2)
+    expect(moonlight.lastStream?.bitrateKbps).toBe(20000)
+  }, 30000)
+
+  it('Wi-Fi losses on a clean Tailscale channel: tries 20 Mbit/s once, sees it did not help and returns to 40', async () => {
+    const { host, makeClient } = setup()
+    cleanups.push(() => host.stop())
+    await host.start()
+    const { client, settings, moonlight } = makeClient('Вася', { extra: { autoLowerAfterMs: 1500, lowerCheckMs: 3000, linkKind: () => 'tailscale' as never, pathDirect: () => true } })
+    settings.update({ stream: { autoQuality: true } })
+    ;(client as unknown as { measureUdp: () => Promise<object> }).measureUdp = async () => ({ capacityKbps: 100_000, saturated: false, baseLossPct: 0, steps: [], confirmed: true, uneven: false })
+    cleanups.push(() => client.cancel())
+    await joined(host, client)
+    expect(moonlight.lastStream?.bitrateKbps).toBe(40000)
+    const spells = async (n: number): Promise<void> => {
+      for (let i = 0; i < n; i++) {
+        moonlight.say('00:01:02 - SDL Info (0): Connection status update: 1')
+        await new Promise((r) => setTimeout(r, 700))
+        moonlight.say('00:01:03 - SDL Info (0): Connection status update: 0')
+        await new Promise((r) => setTimeout(r, 300))
+      }
+    }
+    await spells(3)
+    await waitFor(() => moonlight.streams === 2 && client.getState().phase === 'streaming' && !client.getState().restarting, 5000)
+    expect(moonlight.lastStream?.bitrateKbps).toBe(20000)
+    await spells(3)
+    await waitFor(() => moonlight.streams === 3 && client.getState().phase === 'streaming', 6000)
+    expect(moonlight.lastStream?.bitrateKbps).toBe(40000)
+    expect(client.getState()).toMatchObject({ lossNotBitrate: true, autoLowered: false })
+    // Больше по потерям не снижаем.
+    await spells(4)
+    expect(moonlight.streams).toBe(3)
+  }, 40000)
+
+  it('one player on a clean direct NetBird or Tailscale channel gets 40 Mbit/s, everyone else stays at 20', async () => {
+    const clean = { capacityKbps: 100_000, saturated: false, baseLossPct: 0, steps: [], confirmed: true, uneven: false }
+    const run = async (kind: string, direct: boolean | undefined, probe: object, mode?: string, wifi?: boolean) => {
+      const { host, hostSettings, makeClient } = setup()
+      if (mode) hostSettings.update({ host: { mode } } as never)
+      cleanups.push(() => host.stop())
+      await host.start()
+      const p = makeClient('Вася', { extra: { linkKind: () => kind as never, pathDirect: () => direct, wifi: async () => wifi } })
+      p.settings.update({ stream: { autoQuality: true } })
+      ;(p.client as unknown as { measureUdp: () => Promise<object> }).measureUdp = async () => probe
+      cleanups.push(() => p.client.cancel())
+      await joined(host, p.client)
+      return { host, makeClient, ...p }
+    }
+    const kbps = async (...x: Parameters<typeof run>) => (await run(...x)).moonlight.lastStream?.bitrateKbps
+    expect(await kbps('radmin', undefined, clean)).toBe(20000)
+    expect(await kbps('tailscale', false, clean)).toBe(20000)
+    expect(await kbps('tailscale', true, { ...clean, uneven: true, retried: true })).toBe(20000)
+    // Случайные потери Wi-Fi широкому потолку не мешают.
+    expect(await kbps('tailscale', true, { ...clean, uneven: true, randomLoss: true })).toBe(40000)
+    expect(await kbps('tailscale', true, { ...clean, confirmed: false })).toBe(20000)
+    expect(await kbps('tailscale', true, clean, 'stable')).toBe(20000)
+    // Radmin на том же замере берёт меньшую долю: выше неё TCP захлёбывается (замерено 25 — идёт 13,5).
+    const narrow = { ...clean, capacityKbps: 25_500, saturated: true }
+    expect(await kbps('radmin', undefined, narrow)).toBe(13500)
+    expect(await kbps('radmin', undefined, narrow, 'quality')).toBe(13500)
+    expect(await kbps('tailscale', true, narrow)).toBe(18000)
+    // По кабелю Radmin держит до 30 Мбит/с; «Стабильно» и неподтверждённый замер — без широкого потолка.
+    expect(await kbps('radmin', undefined, clean, undefined, false)).toBe(30000)
+    expect(await kbps('radmin', undefined, { ...clean, capacityKbps: 39_322 }, undefined, false)).toBe(27500)
+    expect(await kbps('radmin', undefined, narrow, undefined, false)).toBe(18000)
+    expect(await kbps('radmin', undefined, clean, 'stable', false)).toBe(20000)
+    expect(await kbps('radmin', undefined, { ...clean, confirmed: false }, undefined, false)).toBe(20000)
+    expect(await kbps('radmin', undefined, clean, undefined, true)).toBe(20000)
+    // Канал уже потолка: берём долю канала, а не потолок.
+    expect(await kbps('netbird', true, { ...clean, capacityKbps: 40_000 })).toBe(28000)
+    // Исходящий канал хоста доказан (100 Мбит/с): второму хватает, первый играет дальше без перезапуска.
+    const w = await run('netbird', true, clean)
+    const w2 = w.makeClient('Коля')
+    cleanups.push(() => w2.client.cancel())
+    await joined(w.host, w2.client)
+    await waitFor(() => w.client.getState().policy?.maxBitrateKbps === 30000)
+    expect(w.moonlight.streams).toBe(1)
+    expect(w2.client.getState().active?.bitrateKbps).toBeLessThanOrEqual(20000)
+    // Канал 60: на двоих по 40 не хватит.
+    const a = await run('netbird', true, { ...clean, capacityKbps: 60_000 })
+    expect(a.moonlight.lastStream?.bitrateKbps).toBe(40000)
+    expect(a.client.getState().policy?.maxBitrateKbps).toBe(40000)
+    // Пришёл второй: канал хоста общий, первый возвращается к обычному потолку.
+    const b = a.makeClient('Петя')
+    cleanups.push(() => b.client.cancel())
+    await joined(a.host, b.client)
+    await waitFor(() => (a.client.getState().policy?.maxBitrateKbps ?? 0) <= 20000 && a.moonlight.streams === 2, 8000)
+    expect(a.client.getState().active?.bitrateKbps).toBe(18000)
+  }, 40000)
 
   it('picks HEVC or AV1 when both graphics cards can do it', async () => {
     const { host, makeClient } = setup()
@@ -986,11 +1156,40 @@ describe('host ↔ client flow', () => {
     expect(c.client.getState().policy?.maxBitrateKbps).toBe(9000)
   }, 20000)
 
+  it('keeps trying while the tunnel to an online host wakes up, gives up at once when the VPN does not see it', async () => {
+    const { host, makeClient } = setup()
+    cleanups.push(() => host.stop())
+    const wake: string[] = []
+    const slow = makeClient('Вася', { extra: { connectTimeoutMs: 400, wakePath: async (a) => (wake.push(a), true) } })
+    cleanups.push(() => slow.client.cancel())
+    // 10.255.255.1 не отвечает вовсе: попытки идут одна за другой и заканчиваются понятной ошибкой.
+    const t0 = Date.now()
+    void slow.client.connect('10.255.255.1')
+    await waitFor(() => slow.client.getState().phase === 'error', 8000)
+    expect(slow.client.getState().error).toBe('host_unreachable')
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(900)
+    expect(wake).toEqual(['10.255.255.1'])
+
+    const off = makeClient('Петя', { extra: { connectTimeoutMs: 400, wakePath: async () => false } })
+    cleanups.push(() => off.client.cancel())
+    const t1 = Date.now()
+    void off.client.connect('10.255.255.1')
+    await waitFor(() => off.client.getState().phase === 'error', 8000)
+    expect(Date.now() - t1).toBeLessThan(900)
+
+    // Отмена во время попыток: новых соединений нет, ошибки тоже.
+    void slow.client.connect('10.255.255.1')
+    await new Promise((r) => setTimeout(r, 500))
+    await slow.client.cancel()
+    await new Promise((r) => setTimeout(r, 600))
+    expect(slow.client.getState().phase).toBe('idle')
+  }, 20000)
+
   it('applies the Apollo default encoder preset (as in 0.1) by default', async () => {
     const { apollo, host } = setup()
     cleanups.push(() => host.stop())
     await host.start()
-    expect(apollo.patches.at(-1)).toMatchObject({ nvenc_preset: '1', nvenc_twopass: 'quarter_res', amd_usage: 'ultralowlatency', fec_percentage: '20', max_bitrate: '20000' })
+    expect(apollo.patches.at(-1)).toMatchObject({ nvenc_preset: '1', nvenc_twopass: 'quarter_res', amd_usage: 'ultralowlatency', fec_percentage: '20', max_bitrate: '40000' })
   }, 15000)
 
   it('stream mode: the host changes Apollo settings, players on «as host» follow it, others keep their own', async () => {
@@ -998,15 +1197,15 @@ describe('host ↔ client flow', () => {
     hostSettings.update({ host: { mode: 'stable' } })
     cleanups.push(() => host.stop())
     await host.start()
-    // «Стабильно»: защита 30%, потолок 20 × 0,75 = 15 Мбит/с, кодировщик P1 с двухпроходным.
-    expect(apollo.patches.at(-1)).toMatchObject({ nvenc_preset: '1', nvenc_twopass: 'quarter_res', fec_percentage: '30', max_bitrate: '15000' })
+    // «Стабильно»: защита 40%, потолок 20 Мбит/с, кодировщик P1 с двухпроходным.
+    expect(apollo.patches.at(-1)).toMatchObject({ nvenc_preset: '1', nvenc_twopass: 'quarter_res', fec_percentage: '40', max_bitrate: '20000' })
 
     const a = makeClient('Вася')
     cleanups.push(() => a.client.cancel())
     await a.client.connect('127.0.0.1')
     await host.respond((await waitFor(() => host.getState().requests[0])).id, 'allow')
     await waitFor(() => a.client.getState().phase === 'streaming')
-    expect(a.client.getState().policy).toMatchObject({ mode: 'stable', fecPercent: 30, maxBitrateKbps: 15000 })
+    expect(a.client.getState().policy).toMatchObject({ mode: 'stable', fecPercent: 40, maxBitrateKbps: 20000 })
     expect(a.client.getState().mode).toBe('stable')
     // «Как у хоста» (по умолчанию): выравнивание кадров по режиму, хотя в своих настройках оно выключено.
     expect(a.settings.get().stream.priority).toBe('auto')
@@ -1144,6 +1343,101 @@ describe('host ↔ client flow', () => {
     expect(host.getState().requests).toHaveLength(0)
     expect(moonlight.streams).toBe(1)
     expect(client.getState().phase).toBe('streaming')
+  }, 20000)
+
+  it('the network to the host dies: the player comes back through another one, without approval', async () => {
+    const links: VpnLink[] = [{ kind: 'tailscale', ip: '127.0.0.2', prefix: 8, adapterName: 'Tailscale' }]
+    const { host, makeClient } = setup(4, { links: () => links })
+    cleanups.push(() => host.stop())
+    await host.start()
+    const prepared: string[] = []
+    const { client, settings, moonlight } = makeClient('Вася', { extra: { linkKind: (a: string) => (a === '127.0.0.2' ? 'tailscale' : 'radmin') as never, pathDirect: () => true, pingIntervalMs: 600_000 } })
+    ;(moonlight as unknown as { prepare(a: string): Promise<void> }).prepare = async (a) => void prepared.push(a)
+    settings.update({ stream: { autoQuality: true } })
+    const capacity = [100_000, 100_000]
+    ;(client as unknown as { measureUdp: () => Promise<object> }).measureUdp = async () => ({ capacityKbps: capacity.shift() ?? 0, saturated: false, baseLossPct: 0, steps: [], confirmed: true, uneven: false })
+    cleanups.push(() => client.cancel())
+    await joined(host, client)
+    expect(moonlight.lastHost).toBe('127.0.0.1')
+    expect(moonlight.lastStream?.bitrateKbps).toBe(20000)
+    // Сеть пропала: по прежнему адресу хост больше не отвечает.
+    ;(host as unknown as { servers: Map<string, { close(): void }> }).servers.get('127.0.0.1')!.close()
+    hostSocketOf(host, 'Вася').terminate()
+    await waitFor(() => moonlight.streams === 2 && client.getState().phase === 'streaming' && !client.getState().reconnecting, 12_000)
+    expect(moonlight.lastHost).toBe('127.0.0.2')
+    expect(prepared.at(-1)).toBe('127.0.0.2')
+    // Битрейт — по новому замеру и не выше ¾ прежнего.
+    expect(capacity).toEqual([])
+    expect(moonlight.lastStream?.bitrateKbps).toBe(15000)
+    expect(client.getState()).toMatchObject({ signalLost: false, host: { address: '127.0.0.2' } })
+    expect(host.getState().requests).toHaveLength(0)
+    expect(host.getState().players).toHaveLength(1)
+  }, 25000)
+
+  it('quality chosen by hand for the host stays after moving to another network', async () => {
+    const links: VpnLink[] = [{ kind: 'tailscale', ip: '127.0.0.2', prefix: 8, adapterName: 'Tailscale' }]
+    const { host, makeClient } = setup(4, { links: () => links })
+    cleanups.push(() => host.stop())
+    await host.start()
+    const { client, settings, moonlight } = makeClient('Вася', { extra: { linkKind: (a: string) => (a === '127.0.0.2' ? 'tailscale' : 'radmin') as never, pingIntervalMs: 600_000 } })
+    settings.update({ stream: { autoQuality: false }, hostQuality: { '127.0.0.1': { resolution: '720', fps: 30, bitrateKbps: 6000 } } } as never)
+    cleanups.push(() => client.cancel())
+    await joined(host, client)
+    expect(moonlight.lastStream?.bitrateKbps).toBe(6000)
+    ;(host as unknown as { servers: Map<string, { close(): void }> }).servers.get('127.0.0.1')!.close()
+    hostSocketOf(host, 'Вася').terminate()
+    await waitFor(() => moonlight.streams === 2 && client.getState().phase === 'streaming' && !client.getState().reconnecting, 12_000)
+    expect(moonlight.lastHost).toBe('127.0.0.2')
+    expect(moonlight.lastStream).toMatchObject({ resolution: '720', fps: 30, bitrateKbps: 6000 })
+  }, 25000)
+
+  it('the cable is unplugged during the game: limits for Wi-Fi and a new measurement', async () => {
+    const { host, makeClient } = setup()
+    cleanups.push(() => host.stop())
+    await host.start()
+    let wifi = false
+    const { client, settings, moonlight } = makeClient('Вася', { extra: { linkKind: () => 'radmin' as never, wifi: async () => wifi, pingIntervalMs: 600_000 } })
+    settings.update({ stream: { autoQuality: true } })
+    const capacity = [100_000, 28_000]
+    ;(client as unknown as { measureUdp: () => Promise<object> }).measureUdp = async () => ({ capacityKbps: capacity.shift() ?? 0, saturated: false, baseLossPct: 0, steps: [], confirmed: true, uneven: false })
+    cleanups.push(() => client.cancel())
+    await joined(host, client)
+    expect(moonlight.lastStream?.bitrateKbps).toBe(30000)
+    wifi = true
+    moonlight.drop()
+    await waitFor(() => moonlight.streams === 2 && client.getState().phase === 'streaming' && !client.getState().reconnecting, 8000)
+    // Radmin по Wi-Fi: 52% канала, а не 68% и не 30 Мбит/с.
+    expect(moonlight.lastStream?.bitrateKbps).toBe(15000)
+    expect(client.getState().policy?.maxBitrateKbps).toBe(20000)
+    expect((client as unknown as { measuredAuto: { bitrateKbps: number } }).measuredAuto.bitrateKbps).toBe(15000)
+  }, 20000)
+
+  it('back after a long outage: a stream that did not survive it is restarted', async () => {
+    const { host, makeClient } = setup()
+    cleanups.push(() => host.stop())
+    await host.start()
+    const { client, moonlight } = makeClient('Вася', { extra: { pingIntervalMs: 600_000 } })
+    cleanups.push(() => client.cancel())
+    await joined(host, client)
+    // Обрыв длился 30 с: хост молчал и по TCP, и по UDP, а окно Moonlight осталось открытым.
+    const c = client as unknown as { lastPong: number; streamStartedAt: number }
+    c.streamStartedAt = Date.now() - 60_000
+    c.lastPong = performance.now() - 30_000
+    hostSocketOf(host, 'Вася').terminate()
+    await waitFor(() => moonlight.streams === 2 && client.getState().phase === 'streaming' && !client.getState().reconnecting, 8000)
+    expect(host.getState().requests).toHaveLength(0)
+  }, 20000)
+
+  it('back after an outage: the host says that the stream is gone, and the player restarts it', async () => {
+    const { apollo, host, makeClient } = setup()
+    cleanups.push(() => host.stop())
+    await host.start()
+    const { client, moonlight } = makeClient('Вася', { extra: { pingIntervalMs: 600_000, streamLostGraceMs: 500 } })
+    cleanups.push(() => client.cancel())
+    await joined(host, client)
+    apollo.clients.find((x) => x.uuid === moonlight.uuid)!.connected = false
+    hostSocketOf(host, 'Вася').terminate()
+    await waitFor(() => moonlight.streams === 2 && client.getState().phase === 'streaming' && !client.getState().reconnecting, 12_000)
   }, 20000)
 
   it('relaunches Moonlight that lost the connection, also during a signaling drop', async () => {

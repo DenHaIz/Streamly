@@ -1,4 +1,3 @@
-import { AnimatePresence, motion } from 'framer-motion'
 import { Activity, Eye, Radar, EyeOff, Gamepad2, Hand, Headphones, Keyboard, Lock, Mouse, RotateCw, TriangleAlert, Volume1, Volume2, VolumeX, Wand2 } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -8,7 +7,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { useApp } from '@/store/app'
 import { api } from '@/lib/bridge'
 import { currentPreset, PRESETS, type Preset } from '@/lib/quality'
-import { Button, Collapse, Segmented, Slider, spring, Switch } from '@/components/ui'
+import { Button, Collapse, Segmented, Slider, Switch, useLastNonNull } from '@/components/ui'
 import { ChannelCheckModal } from '@/components/ChannelCheck'
 
 /**
@@ -96,7 +95,7 @@ function VolumeRow() {
   const Icon = vol === 0 ? VolumeX : vol < 50 ? Volume1 : Volume2
   return (
     <div className="sc-row">
-      <button className="sc-icon btn btn-ghost icon-btn" onClick={toggleMute} aria-label={vol === 0 ? t('stream.unmute') : t('stream.mute')} title={vol === 0 ? t('stream.unmute') : t('stream.mute')}>
+      <button className="btn icon-btn" onClick={toggleMute} aria-label={vol === 0 ? t('stream.unmute') : t('stream.mute')} title={vol === 0 ? t('stream.unmute') : t('stream.mute')}>
         <Icon size={18} />
       </button>
       <div className="sc-main">
@@ -112,13 +111,15 @@ function ChatRow() {
   const { t } = useTranslation()
   const mute = useApp((s) => s.settings!.stream.muteHostChat)
   const chat = useApp((s) => s.client.hostChat)
+  const live = useApp((s) => s.client.phase === 'streaming')
   const update = useApp((s) => s.updateSettings)
   let status: { text: string; tone: string }
   if (!chat) status = { text: t('stream.chatUnknown'), tone: '' }
   else if (!chat.control) status = { text: t('stream.chatUnavailable'), tone: 'warn' }
   else if (!mute) status = { text: t('stream.chatIncluded'), tone: '' }
   else if (chat.excluded) status = { text: t('stream.chatExcluded'), tone: 'ok' }
-  else status = { text: t('stream.chatPending'), tone: '' }
+  // Игра идёт, а Discord не убран: у хоста он не запущен или молчит, убирать пока нечего.
+  else status = { text: t(live ? 'stream.chatSilent' : 'stream.chatPending'), tone: '' }
   return (
     <div className="sc-row">
       <span className="sc-icon">
@@ -126,11 +127,7 @@ function ChatRow() {
       </span>
       <div className="sc-main">
         <div className="sc-title">{t('stream.muteChat')}</div>
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.div key={status.text} className={`sc-hint ${status.tone}`} initial={{ opacity: 0, y: 3 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -3 }} transition={{ duration: 0.15 }}>
-            {status.text}
-          </motion.div>
-        </AnimatePresence>
+        <div className={`sc-hint ${status.tone}`}>{status.text}</div>
       </div>
       <Switch checked={mute} onChange={(v) => void update({ stream: { muteHostChat: v } })} label={t('stream.muteChat')} />
     </div>
@@ -154,48 +151,38 @@ function InputRow() {
     <div className="sc-block">
       <div className="sc-title">{t('stream.myInput')}</div>
       <div className="sc-hint">{t('stream.myInputHint')}</div>
-      <AnimatePresence initial={false}>
-        {paused && (
-          <motion.div className="sc-hint warn" style={{ overflow: 'hidden' }} initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }}>
-            {t('stream.pausedByHost')}
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {paused && <div className="sc-hint warn">{t('stream.pausedByHost')}</div>}
       <div className="perms">
         {items.map(({ key, icon }) => {
           const byHost = !perms?.[key]
           const on = !byHost && !selfOff[key] && !paused
           const label = t(`host.${key}`)
           return (
-            <motion.button
+            <button
               key={key}
               className={`perm ${on ? 'on' : ''}`}
               aria-pressed={on}
               disabled={byHost || !!paused}
               title={byHost ? t('stream.offByHost') : paused ? t('stream.pausedByHost') : label}
               onClick={() => void api().client.setSelfOff({ [key]: !selfOff[key] })}
-              whileTap={byHost || paused ? undefined : { scale: 0.92 }}
-              transition={spring}
             >
               <span className="perm-icon">{byHost ? <Lock size={15} /> : icon}</span>
               {label}
-              <motion.span className="perm-led" animate={{ opacity: on ? 1 : 0.25, scale: on ? 1 : 0.7 }} transition={spring} />
-            </motion.button>
+              <span className="perm-led" />
+            </button>
           )
         })}
       </div>
-      <AnimatePresence initial={false}>
-        {locked.length > 0 && (
-          <motion.div className="sc-apply" style={{ overflow: 'hidden' }} initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} transition={spring}>
+      <Collapse open={locked.length > 0}>
+          <div className="sc-apply">
             <span className={`sc-hint ${request === 'denied' ? 'warn' : ''}`}>
               {request === 'pending' ? t('stream.requestPending') : request === 'denied' ? t('stream.requestDenied') : t('stream.requestHint')}
             </span>
             <Button size="sm" icon={<Hand size={14} />} loading={request === 'pending'} disabled={request === 'denied'} onClick={ask}>
               {t('stream.requestControl')}
             </Button>
-          </motion.div>
-        )}
-      </AnimatePresence>
+          </div>
+      </Collapse>
     </div>
   )
 }
@@ -235,7 +222,7 @@ function GamepadRow() {
         </div>
         {/* Глаз: номера геймпадов у хоста (кто первый игрок, кто второй). */}
         <button
-          className={`btn btn-ghost icon-btn pad-eye ${showPads ? 'active' : ''}`}
+          className={`btn icon-btn pad-eye ${showPads ? 'active' : ''}`}
           onClick={() => setShowPads(!showPads)}
           title={t('stream.padsTitle')}
           aria-label={t('stream.padsTitle')}
@@ -323,10 +310,9 @@ function QualityRow() {
           {perHost && choice === applied && <div className="sc-hint">{t('stream.perHost')}</div>}
         </>
       )}
-      <AnimatePresence initial={false}>
         {/* «Авто» только что выключили: трансляция ещё идёт с автоматическим качеством, выбранное надо применить. */}
-        {((!auto && (choice !== applied || !!active?.auto)) || restarting) && (
-          <motion.div className="sc-apply" style={{ overflow: 'hidden' }} initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} transition={spring}>
+      <Collapse open={(!auto && (choice !== applied || !!active?.auto)) || !!restarting}>
+          <div className="sc-apply">
             <span className="sc-hint">{restarting ? t('stream.restarting') : t('stream.applyHint')}</span>
             <Button
               size="sm"
@@ -337,9 +323,8 @@ function QualityRow() {
             >
               {t('stream.apply')}
             </Button>
-          </motion.div>
-        )}
-      </AnimatePresence>
+          </div>
+      </Collapse>
     </div>
   )
 }
@@ -352,8 +337,8 @@ export function summary(a: { width: number; height: number; fps: number; bitrate
     .join(' · ')
 }
 
-/** Moonlight сообщает о потерях: предлагаем снизить качество в одно нажатие. */
-export function NetworkWarning() {
+/** Что не так со связью (Moonlight сообщает о потерях, пинг скачет…); null — всё в порядке. */
+export function useNetworkWarning(): { text: string; reconnecting: boolean; info: boolean; canLower: boolean } | null {
   const { t } = useTranslation()
   const poor = useApp((s) => s.client.poorNetwork)
   const jitter = useApp((s) => s.client.jitterMs)
@@ -364,7 +349,7 @@ export function NetworkWarning() {
   const lossNotBitrate = useApp((s) => !!s.client.lossNotBitrate)
   const congested = useApp((s) => !!s.client.congested)
   const auto = useApp((s) => s.settings!.stream.autoQuality)
-  const { address, quality } = useHostQuality()
+  const { quality } = useHostQuality()
   const unstable = (jitter ?? 0) >= 25 || (rtt ?? 0) >= 120
   const economy = currentPreset(quality) === 'economy'
   let text: string | null = null
@@ -374,20 +359,36 @@ export function NetworkWarning() {
   else if (congested) text = auto ? t('stream.congestedAuto') : t('stream.congested')
   else if (unstable) text = t('stream.unstable', { jitter: jitter ?? 0, rtt: rtt ?? 0 })
   else if (autoLowered) text = t('stream.autoLowered')
+  if (!text) return null
+  return {
+    text,
+    reconnecting,
+    info: !!autoLowered && !poor && !congested && !unstable && !reconnecting,
+    canLower: !auto && !economy && !reconnecting && (!!poor || congested || unstable)
+  }
+}
+
+/** Предупреждение о связи; «Снизить качество» — в одно нажатие. */
+export function NetworkWarning() {
+  const { t } = useTranslation()
+  const now = useNetworkWarning()
+  const { address } = useHostQuality()
+  // Пока полоса сворачивается, на ней прежний текст.
+  const w = useLastNonNull(now)
   return (
-    <AnimatePresence initial={false}>
-      {text && (
-        <motion.div className={`sc-warning ${autoLowered && !poor && !congested && !unstable && !reconnecting ? 'info' : ''}`} style={{ overflow: 'hidden' }} initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} transition={spring}>
-          {reconnecting ? <RotateCw size={17} className="spin" /> : <TriangleAlert size={17} />}
-          <span style={{ flex: 1 }}>{text}</span>
-          {!auto && !economy && !reconnecting && (poor || congested || unstable) && (
+    <Collapse open={!!now}>
+      {w && (
+        <div className={`sc-warning ${w.info ? 'info' : ''}`}>
+          {w.reconnecting ? <RotateCw size={17} className="spin" /> : <TriangleAlert size={17} />}
+          <span style={{ flex: 1 }}>{w.text}</span>
+          {w.canLower && (
             <Button size="sm" onClick={() => void applyHostQuality(address, PRESETS.economy)}>
               {t('stream.lowerQuality')}
             </Button>
           )}
-        </motion.div>
+        </div>
       )}
-    </AnimatePresence>
+    </Collapse>
   )
 }
 
@@ -408,12 +409,12 @@ export function StreamStats({ withMoonlight }: { withMoonlight?: boolean }) {
         </div>
         <div className="sc-head-actions">
           {hostAddress && (
-            <Button size="sm" variant="ghost" icon={<Radar size={14} />} onClick={() => setCheck(true)} title={t('settings.channelTip')}>
+            <Button size="sm" icon={<Radar size={15} />} onClick={() => setCheck(true)} title={t('settings.channelTip')}>
               {t('settings.channel')}
             </Button>
           )}
           {withMoonlight && (
-            <Button size="sm" variant="ghost" onClick={() => void api().overlay.toggleStats()} title={t('stats.moonlightHint')}>
+            <Button size="sm" onClick={() => void api().overlay.toggleStats()} title={t('stats.moonlightHint')}>
               {t('stats.moonlight')}
             </Button>
           )}

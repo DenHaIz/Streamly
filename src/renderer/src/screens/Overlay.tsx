@@ -1,6 +1,7 @@
 import {
   Activity,
   AppWindow,
+  ArrowRight,
   Clock,
   Eye,
   Gamepad2,
@@ -39,10 +40,10 @@ import { useApp } from '@/store/app'
 import { api } from '@/lib/bridge'
 import { useResolvedTheme } from '@/lib/theme'
 import { currentPreset, PRESETS, type Preset } from '@/lib/quality'
-import { Button, Slider, Switch } from '@/components/ui'
+import { Button, Slider, Switch, usePresence } from '@/components/ui'
 import { PixelLogo } from '@/components/PixelLogo'
 import { ChannelCheckModal } from '@/components/ChannelCheck'
-import { applyHostQuality, NetworkWarning, StatTips, summary, useHostQuality, useStatItems, useVolume } from '@/components/StreamControls'
+import { applyHostQuality, NetworkWarning, StatTips, summary, useHostQuality, useNetworkWarning, useStatItems, useVolume } from '@/components/StreamControls'
 import { showKey } from '@/components/Hotkeys'
 
 /**
@@ -55,12 +56,18 @@ export function Overlay() {
   useResolvedTheme()
   const open = useApp((s) => s.overlay.open)
   // Меню собирается заново при каждом открытии: анимации появления и состояние (подтверждение выхода, окна) — с нуля.
-  return open ? <Menu /> : null
+  // Закрывается коротким затуханием. Главный процесс прячет окно, когда меню уже убрано ([data-top-menu]): иначе Windows
+  // при следующем открытии на миг показывала бы его прошлый кадр.
+  const mounted = usePresence(open, 110)
+  // Открыли снова, пока прошлое ещё гасло, — это всё равно новое меню.
+  const [opened, setOpened] = useState({ open, n: 0 })
+  if (opened.open !== open) setOpened({ open, n: opened.n + (open ? 1 : 0) })
+  return mounted ? <Menu key={opened.n} closing={!open} /> : null
 }
 
 type SheetKey = 'stats' | 'detail' | 'pads' | 'input'
 
-function Menu() {
+function Menu({ closing }: { closing: boolean }) {
   const { t } = useTranslation()
   const [sheet, setSheet] = useState<SheetKey | null>(null)
   const tiles = useRef<Partial<Record<SheetKey, HTMLButtonElement | null>>>({})
@@ -107,11 +114,10 @@ function Menu() {
   }, [sheet])
 
   return (
-    <div className="ovm" role="dialog" aria-label={t('overlay.title')} onMouseDown={onDown}>
+    <div className="ovm" data-top-menu data-closing={closing ? '' : undefined} role="dialog" aria-label={t('overlay.title')} onMouseDown={onDown}>
       <TopBar inert={!!sheet} />
       <main className="ovm-stage" data-empty="" inert={!!sheet}>
         <div className="ovm-wrap" data-empty="">
-          <NetworkWarning />
           <div className="ovm-grid" data-empty="">
             <div className="ovm-col" data-empty="">
               <SoundCard />
@@ -124,7 +130,7 @@ function Menu() {
               <ScreenCard />
             </div>
           </div>
-          <div className="ovm-more-title">{t('ovm.more')}</div>
+          <Notice />
           <div className="ovm-more" data-empty="">
             {more.map((m) => (
               <button
@@ -203,6 +209,20 @@ const Bars = ({ level }: { level: 1 | 2 | 3 }) => (
 // ---------------------------------------------------------------------------------------------
 // Верхняя полоса: хост, время в игре, сеть; связь, качество, игроки, часы.
 // ---------------------------------------------------------------------------------------------
+
+/**
+ * Строка между карточками и «Ещё настройки»: заголовок, а при проблемах со связью — предупреждение на том же месте.
+ * Высота строки постоянная: раньше предупреждение появлялось над карточками и сдвигало всё меню.
+ */
+function Notice() {
+  const { t } = useTranslation()
+  const w = useNetworkWarning()
+  return (
+    <div className="ovm-slot" data-empty="">
+      {w ? <NetworkWarning /> : <div className="ovm-more-title">{t('ovm.more')}</div>}
+    </div>
+  )
+}
 
 function TopBar({ inert }: { inert: boolean }) {
   const { t } = useTranslation()
@@ -313,6 +333,7 @@ function SoundCard() {
   const [vol, change, toggleMute] = useVolume()
   const mute = useApp((s) => s.settings!.stream.muteHostChat)
   const chat = useApp((s) => s.client.hostChat)
+  const live = useApp((s) => s.client.phase === 'streaming')
   const update = useApp((s) => s.updateSettings)
   const Icon = vol === 0 ? VolumeX : vol < 50 ? Volume1 : Volume2
   let status: { text: string; tone: string }
@@ -320,7 +341,8 @@ function SoundCard() {
   else if (!chat.control) status = { text: t('stream.chatUnavailable'), tone: 'warn' }
   else if (!mute) status = { text: t('stream.chatIncluded'), tone: '' }
   else if (chat.excluded) status = { text: t('stream.chatExcluded'), tone: 'ok' }
-  else status = { text: t('stream.chatPending'), tone: '' }
+  // Игра идёт, а Discord не убран: у хоста он не запущен или молчит, убирать пока нечего.
+  else status = { text: t(live ? 'stream.chatSilent' : 'stream.chatPending'), tone: '' }
   return (
     <Card icon={<Volume2 className="ovm-i" />} title={t('ovm.sound')}>
       <div className="ovm-row">
@@ -425,6 +447,7 @@ function QualityCard() {
   useEffect(() => setQ(applied), [applied])
   useEffect(() => setPrio(priority), [priority])
   const dirty = q !== applied || prio !== priority
+  const asking = dirty || !!restarting
   const tiles: { v: QuickQuality; icon: ReactNode; title: string; hint: string }[] = [
     { v: 'auto', icon: <Gauge className="ovm-i" />, title: t('ovm.qAuto'), hint: t('ovm.qAutoHint') },
     { v: 'economy', icon: <Bars level={1} />, title: t('ovm.qEconomy'), hint: t('ovm.qEconomyHint') },
@@ -460,30 +483,33 @@ function QualityCard() {
         {t('ovm.priority')} <span className="ovm-h">{prio === 'auto' && hostMode ? t('settings.modeHostNow', { mode: t(`settings.modes.${hostMode}`) }) : t('ovm.priorityHint')}</span>
       </div>
       <Seg<ClientPriority> label={t('ovm.priority')} value={prio} onChange={setPrio} options={prios.map((v) => ({ value: v, label: t(`settings.modes.${v}`) }))} />
-      {dirty || restarting ? (
-        <div className="ovm-now apply">
-          <RotateCw className={`ovm-i ${restarting ? 'spin' : ''}`} />
-          <span>{restarting ? t('stream.restarting') : t('ovm.applyQuick')}</span>
-          {!restarting && (
+      {/* Обе полосы лежат на одном месте и сменяют друг друга растворением: высота карточки не меняется, меню не прыгает. */}
+      <div className="ovm-flip">
+        <div className="ovm-now apply" inert={!asking}>
+          {restarting ? (
+            <>
+              <RotateCw className="ovm-i spin" />
+              <span>{t('stream.restarting')}</span>
+            </>
+          ) : (
             <>
               <button className="ovm-btn" onClick={() => (setQ(applied), setPrio(priority))}>
                 {t('ovm.cancel')}
               </button>
-              <button className="ovm-btn primary" onClick={apply}>
+              <button className="ovm-btn primary" title={t('ovm.applyQuick')} onClick={apply}>
                 {t('ovm.apply')}
               </button>
             </>
           )}
         </div>
-      ) : (
-        <div className="ovm-now">
+        <div className="ovm-now" inert={asking}>
           <Activity className="ovm-i" />
           <span>
             {t('ovm.now')} <b>{active ? summary(active, t) : '—'}</b>
-            {reason && <>&nbsp;— {reason}</>}
+            {reason && <span className="ovm-reason"> — {reason}</span>}
           </span>
         </div>
-      )}
+      </div>
     </Card>
   )
 }
@@ -566,7 +592,7 @@ function ScreenCard() {
   return (
     <Card icon={<Monitor className="ovm-i" />} title={t('ovm.screen')} aside={t('ovm.screenAside')}>
       <div className="ovm-screen-left">
-        <div className={`ovm-mons ${screens.length < 2 ? 'single' : ''}`}>
+        <div className="ovm-mons">
           {screens.map((s, i) => {
             const here = s.id === ov.streamScreen
             const moving = target === s.id
@@ -574,28 +600,29 @@ function ScreenCard() {
               <button
                 key={s.id}
                 className={`ovm-mon ${here ? 'here' : ''} ${moving ? 'moving' : ''}`}
-                style={{ flex: screens.length > 1 ? `${s.width} 1 0` : undefined, aspectRatio: `${s.width} / ${s.height}` }}
+                aria-current={here || undefined}
                 onClick={() => move(s)}
                 disabled={here || !!ov.busy || restarting}
-                aria-label={`${i + 1}: ${s.width}×${s.height}`}
               >
-                <span className="ovm-num">{i + 1}</span>
-                {here ? (
-                  <span className="ovm-badge">
-                    <span className="ovm-dot" />
-                    {t('ovm.here')}
+                {/* Значок в пропорциях монитора: вертикальный видно сразу. Подписи — рядом, им хватает места при любом числе мониторов. */}
+                <span className="ovm-mon-pic">
+                  <span className="ovm-num" style={s.width >= s.height ? { width: '100%', aspectRatio: `${s.width} / ${s.height}` } : { height: '100%', aspectRatio: `${s.width} / ${s.height}` }}>
+                    {i + 1}
                   </span>
-                ) : null}
-                <span className="ovm-res">
-                  {s.width}×{s.height}
-                  {s.primary && <>&nbsp;· {t('ovm.primary')}</>}
                 </span>
-                {!here && <span className={`ovm-go ${moving ? 'show' : ''}`}>{moving ? t('ovm.moving') : t('ovm.moveHere')}</span>}
+                <span className="ovm-main">
+                  <span className="ovm-t">
+                    {s.width}×{s.height}
+                    {s.primary && <span className="ovm-faint"> · {t('ovm.primary')}</span>}
+                  </span>
+                  <span className="ovm-mon-act">{here ? t('ovm.here') : moving ? t('ovm.moving') : t('ovm.moveHere')}</span>
+                </span>
+                {here ? <Play className="ovm-i" /> : moving ? <RotateCw className="ovm-i spin" /> : <ArrowRight className="ovm-i" />}
               </button>
             )
           })}
         </div>
-        <div className={`ovm-h ovm-center ${failed ? 'warn' : ''}`}>{failed ? t('ovm.moveFailed') : screens.length > 1 ? t('ovm.screensHint') : t('ovm.oneScreen')}</div>
+        {(failed || screens.length < 2) && <div className={`ovm-h ovm-center ${failed ? 'warn' : ''}`}>{failed ? t('ovm.moveFailed') : t('ovm.oneScreen')}</div>}
       </div>
       <div className="ovm-sep" />
       <div>
@@ -624,6 +651,8 @@ function MoreSummary({ k }: { k: SheetKey }) {
   const c = useApp(useShallow((s) => ({ rtt: s.client.rttMs, jitter: s.client.jitterMs, speed: s.client.speedMbps, pads: s.client.pads, st: s.settings!.stream })))
   const { quality } = useHostQuality()
   if (k === 'stats') return <>{[c.rtt !== undefined && `${c.rtt} ${t('stats.ms')}${c.jitter !== undefined ? ` ± ${c.jitter}` : ''}`, c.speed !== undefined && t('stats.atLeast', { value: c.speed })].filter(Boolean).join(' · ')}</>
+  // На автоподборе сохранённое ручное качество не действует: показывать его — путать с тем, что идёт сейчас.
+  if (k === 'detail' && c.st.autoQuality) return <>{t('common.auto')}</>
   if (k === 'detail')
     return (
       <>
@@ -654,6 +683,15 @@ function Dock({ inert }: { inert: boolean }) {
   const mode = ov.windowMode ?? displayMode
   const windowed = mode === 'windowed'
   const askedAt = useRef(0)
+  // Фокус — на «Остаться», а после ответа обратно на кнопку: спрятанная половина недоступна с клавиатуры.
+  const no = useRef<HTMLButtonElement>(null)
+  const leave = useRef<HTMLButtonElement>(null)
+  const asked = useRef(false)
+  useEffect(() => {
+    if (confirm) no.current?.focus()
+    else if (asked.current && [document.body, no.current].includes(document.activeElement as HTMLButtonElement)) leave.current?.focus({ preventScroll: true })
+    asked.current = confirm
+  }, [confirm])
   const ask = (): void => {
     askedAt.current = performance.now()
     setConfirm(true)
@@ -663,7 +701,7 @@ function Dock({ inert }: { inert: boolean }) {
   }
   const menuKeys = [keys.clientMenu, keys.clientMenuAlt].filter(Boolean).map(showKey).join(', ') || '—'
   return (
-    <footer className={`ovm-dock ${confirm ? 'confirming' : ''}`} inert={inert}>
+    <footer className="ovm-dock" inert={inert}>
       <div className="ovm-dock-in">
         <button className="ovm-big play" onClick={() => void api().overlay.close()}>
           <span className="ovm-bi">
@@ -698,21 +736,17 @@ function Dock({ inert }: { inert: boolean }) {
             <b>{t('ovm.openApp')}</b>
           </button>
         </div>
-        {confirm ? (
-          <div className="ovm-confirm" role="alertdialog">
-            <div className="ovm-q">{t('ovm.leaveAsk')}</div>
-            <div className="ovm-qb">
-              {/* «Да» появляется на месте кнопки «Отключиться»: второй щелчок двойного нажатия не считается ответом. */}
-              <button className="ovm-yes" onClick={() => performance.now() - askedAt.current > 400 && void api().client.cancel()}>
-                {t('ovm.leaveYes')}
-              </button>
-              <button className="ovm-no" autoFocus onClick={() => setConfirm(false)}>
-                {t('ovm.leaveNo')}
-              </button>
-            </div>
+        <div className="ovm-flip">
+          <div className="ovm-confirm" role="alertdialog" aria-label={t('ovm.leaveAsk')} inert={!confirm}>
+            {/* «Да» появляется на месте кнопки «Отключиться»: второй щелчок двойного нажатия не считается ответом. */}
+            <button className="ovm-yes" onClick={() => performance.now() - askedAt.current > 400 && void api().client.cancel()}>
+              {t('ovm.leaveYes')}
+            </button>
+            <button ref={no} className="ovm-no" onClick={() => setConfirm(false)}>
+              {t('ovm.leaveNo')}
+            </button>
           </div>
-        ) : (
-          <button className="ovm-big leave" onClick={ask}>
+          <button ref={leave} className="ovm-big leave" onClick={ask} inert={confirm}>
             <span className="ovm-bi">
               <LogOut className="ovm-i" />
             </span>
@@ -722,7 +756,7 @@ function Dock({ inert }: { inert: boolean }) {
             </span>
             {leaveOn && <kbd>{showKey(keys.clientLeave)}</kbd>}
           </button>
-        )}
+        </div>
       </div>
       <div className="ovm-tip">{leaveOn ? t('ovm.tip', { keys: menuKeys, leave: showKey(keys.clientLeave) }) : t('ovm.tipNoLeave', { keys: menuKeys })}</div>
     </footer>
@@ -731,12 +765,13 @@ function Dock({ inert }: { inert: boolean }) {
 
 // ---------------------------------------------------------------------------------------------
 // Окна «Ещё настройки»: плитка вырастает в окно посередине экрана и уменьшается обратно.
-// Анимируются положение и размер (как в принятом макете): содержимое не растягивается.
+// Анимируются только сдвиг, масштаб и прозрачность: их считает видеокарта, а не пересборка вёрстки на каждом кадре.
 // ---------------------------------------------------------------------------------------------
 
 const EASE = 'cubic-bezier(0.22, 1, 0.36, 1)'
 type Box = { left: number; top: number; width: number; height: number }
-const px = (b: Box): Keyframe => ({ left: `${b.left}px`, top: `${b.top}px`, width: `${b.width}px`, height: `${b.height}px` })
+/** Окно, сжатое до размеров плитки: от этого вида оно вырастает и к нему возвращается. */
+const from = (tile: Box, f: Box): string => `translate(${tile.left - f.left}px, ${tile.top - f.top}px) scale(${tile.width / f.width}, ${tile.height / f.height})`
 const boxOf = (el: Element): Box => {
   const r = el.getBoundingClientRect()
   return { left: r.left, top: r.top, width: r.width, height: r.height }
@@ -770,12 +805,19 @@ function SheetWindow({
 
   useLayoutEffect(() => {
     const sh = sheet.current!
-    const W = window.innerWidth
-    const H = window.innerHeight
-    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize)
     const a = boxOf(anchor)
-    const w = Math.min(W - 32, Math.max(a.width, Math.min(W * 0.72, 64 * rem)))
-    sh.style.width = `${w}px`
+    let W = 0
+    let H = 0
+    let w = 0
+    const measure = (): void => {
+      W = window.innerWidth
+      H = window.innerHeight
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize)
+      w = Math.min(W - 32, Math.max(boxOf(anchor).width, Math.min(W * 0.72, 64 * rem)))
+      sh.style.width = `${w}px`
+      sh.classList.remove('dense')
+    }
+    measure()
     // Высота — по содержимому (шапка, содержимое с отступами окна, низ и рамки). Не помещается — плотнее
     // (меньше отступов): прокрутки в окне быть не должно.
     const need = (): number => {
@@ -803,16 +845,28 @@ function SheetWindow({
     const ro = new ResizeObserver(() => {
       if (closing.current) return
       const next = fit()
-      if (Math.abs(next.height - (fin.current?.height ?? 0)) > 1) place(next)
+      // Только растёт: строка советов то есть, то нет, и окно прыгало бы вместе с ней.
+      if (next.height - (fin.current?.height ?? 0) > 1) place(next)
     })
     ro.observe(content.current!)
     ro.observe(foot.current!)
+    // Трансляцию перенесли на другой монитор или сменилось его разрешение: окно — снова по центру и по размеру.
+    const onResize = (): void => {
+      if (closing.current) return
+      measure()
+      place(fit())
+    }
+    window.addEventListener('resize', onResize)
+    const cleanup = (): void => {
+      ro.disconnect()
+      window.removeEventListener('resize', onResize)
+    }
     anchor.classList.add('lifted')
-    if (reduced()) return () => ro.disconnect()
-    sh.animate([px(a), px(f)], { duration: 460, easing: EASE })
-    scrim.current!.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 360, easing: 'ease-out' })
-    for (const el of [body.current!, foot.current!]) el.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 300, delay: 170, easing: EASE, fill: 'backwards' })
-    return () => ro.disconnect()
+    if (reduced()) return cleanup
+    sh.animate([{ transform: from(a, f) }, { transform: 'none' }], { duration: 260, easing: EASE })
+    scrim.current!.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' })
+    for (const el of [head.current!, body.current!, foot.current!]) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 170, delay: 80, easing: 'ease-out', fill: 'backwards' })
+    return cleanup
   }, [anchor])
 
   const close = useCallback(() => {
@@ -826,9 +880,9 @@ function SheetWindow({
     const f = fin.current
     if (!sh || !f || reduced()) return done()
     const to = boxOf(anchor)
-    for (const el of [body.current!, foot.current!]) el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, fill: 'forwards' })
-    scrim.current!.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 340, easing: 'ease-in', fill: 'forwards' })
-    sh.animate([px(f), px(to)], { duration: 380, delay: 60, easing: EASE, fill: 'forwards' }).onfinish = done
+    for (const el of [head.current!, body.current!, foot.current!]) el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 80, fill: 'forwards' })
+    scrim.current!.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, easing: 'ease-in', fill: 'forwards' })
+    sh.animate([{ transform: 'none' }, { transform: from(to, f) }], { duration: 220, easing: EASE, fill: 'forwards' }).onfinish = done
   }, [anchor, onClosed])
 
   useEffect(() => {

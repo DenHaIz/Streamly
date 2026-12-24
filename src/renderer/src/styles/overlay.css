@@ -25,7 +25,13 @@ html.player-overlay body {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   background: var(--ovm-scrim);
-  animation: ovm-in 0.22s var(--ease) both;
+  /* Меню проступает одним слоем: у карточек нет своих задержек, иначе полупрозрачные плитки вспыхивали бы вразнобой. */
+  animation: ovm-in 0.16s ease-out both;
+}
+
+.ovm[data-closing] {
+  animation: fade-out 0.1s ease-in both;
+  pointer-events: none;
 }
 
 :root[data-theme='dark'] .ovm,
@@ -61,7 +67,7 @@ html.player-overlay body {
 @keyframes ovm-rise {
   from {
     opacity: 0;
-    transform: translateY(14px) scale(0.985);
+    transform: translateY(8px);
   }
 }
 
@@ -84,7 +90,6 @@ html.player-overlay body {
   padding: 0.85rem 2rem;
   background: var(--bar);
   border-bottom: 1px solid var(--border);
-  animation: ovm-rise 0.3s var(--ease) both;
 }
 
 .ovm-top-in {
@@ -115,10 +120,9 @@ html.player-overlay body {
 .ovm-who b {
   display: block;
   font-size: 1.15rem;
+  line-height: 1.2;
   font-weight: 700;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .ovm-who span {
@@ -196,7 +200,7 @@ html.player-overlay body {
   display: grid;
   place-items: center;
   flex: none;
-  transition: background 0.2s;
+  transition: background 0.2s, scale 0.18s var(--ease);
 }
 
 .ovm-x:hover {
@@ -227,11 +231,34 @@ html.player-overlay body {
   gap: var(--gap);
 }
 
-.ovm-wrap > .sc-warning {
+/* Строка «Ещё настройки» или предупреждение о связи: одна высота, меню не сдвигается. */
+.ovm-slot {
+  display: grid;
+  align-items: center;
+  min-height: 2.9rem;
+  margin: calc(var(--gap) * -0.3) 0;
+}
+
+.ovm-slot .sc-warning {
   margin: 0;
-  border-radius: 1rem;
-  padding: 0.8rem var(--pad);
-  font-size: 1rem;
+  min-height: 2.9rem;
+  border-radius: 0.9rem;
+  padding: 0.3rem 0.5rem 0.3rem 0.9rem;
+  /* Предупреждение лежит прямо на картинке игры: под цветом — плотная подложка. */
+  background: linear-gradient(var(--warning-soft), var(--warning-soft)), var(--sheet-bg);
+}
+
+.ovm-slot .sc-warning.info {
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--sheet-bg);
+}
+
+.ovm-slot .sc-warning span {
+  font-size: max(13px, 0.92rem);
+  line-height: 1.3;
+}
+
+.ovm-slot .btn {
+  height: 2.2rem;
 }
 
 .ovm-grid {
@@ -258,16 +285,7 @@ html.player-overlay body {
   border: 1px solid var(--border-strong);
   border-radius: 1.4rem;
   padding: var(--pad);
-  box-shadow: var(--shadow-lg);
-  animation: ovm-rise 0.36s var(--ease) both;
-}
-
-.ovm-col:nth-child(2) .ovm-card {
-  animation-delay: 0.04s;
-}
-
-.ovm-col:nth-child(3) .ovm-card {
-  animation-delay: 0.08s;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
 }
 
 .ovm-card h3 {
@@ -280,6 +298,7 @@ html.player-overlay body {
   display: flex;
   align-items: center;
   gap: 0.5rem;
+  white-space: nowrap;
 }
 
 .ovm-card h3 .ovm-i {
@@ -328,7 +347,7 @@ html.player-overlay body {
 }
 
 .ovm-ico.btn-like {
-  transition: background 0.2s;
+  transition: background 0.2s, scale 0.18s var(--ease);
 }
 
 .ovm-ico.btn-like:hover {
@@ -421,19 +440,16 @@ html.player-overlay body {
   text-align: center;
   border-radius: 1rem;
   background: var(--glass-2);
-  border: 1.5px solid var(--border);
+  border: 1.5px solid var(--border-strong);
   transition:
-    background 0.2s,
-    border-color 0.2s,
-    transform 0.15s var(--ease);
+    background 0.15s,
+    border-color 0.15s,
+    scale 0.18s var(--ease);
 }
 
 .ovm-tile:hover:not(:disabled) {
   background: var(--glass-hover);
-}
-
-.ovm-tile:active:not(:disabled) {
-  transform: scale(0.97);
+  border-color: var(--accent);
 }
 
 .ovm-tt {
@@ -513,20 +529,59 @@ html.player-overlay body {
   min-height: 3.2rem;
 }
 
+/* Два вида одного места: лишний прозрачен и недоступен (inert). Размер — по большему из них. */
+.ovm-flip {
+  display: grid;
+  min-width: 0;
+}
+
+.ovm-flip > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+  transition:
+    opacity 0.16s ease-out,
+    visibility 0s,
+    scale 0.18s var(--ease),
+    box-shadow 0.25s,
+    filter 0.2s;
+}
+
+.ovm-flip > [inert] {
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.12s ease-out,
+    visibility 0s 0.12s;
+}
+
 .ovm-now b {
   color: var(--text);
   font-weight: 600;
 }
 
-.ovm-now.apply {
-  background: var(--accent-soft);
-  flex-wrap: wrap;
-  row-gap: 0.45rem;
+/* Перенос только целыми частями: «20 Мбит/с» не рвётся посередине. */
+.ovm-now b,
+.ovm-reason {
+  display: inline-block;
 }
 
-.ovm-now.apply > span {
-  flex: 1 1 10rem;
-  text-align: left;
+.ovm-reason {
+  margin-left: 0.3em;
+}
+
+.ovm-now.apply {
+  background: var(--accent-soft);
+  padding: 0.4rem;
+}
+
+.ovm-now.apply > .ovm-btn {
+  flex: 1;
+  align-self: stretch;
+  padding-block: 0;
+}
+
+.ovm-now.apply > .ovm-btn.primary {
+  flex: 1.4;
 }
 
 .ovm-ask {
@@ -589,7 +644,8 @@ html.player-overlay body {
   text-overflow: ellipsis;
   transition:
     background 0.2s,
-    color 0.2s;
+    color 0.2s,
+    scale 0.18s var(--ease);
 }
 
 .ovm-seg button:hover:not(.on) {
@@ -597,136 +653,102 @@ html.player-overlay body {
 }
 
 .ovm-seg button.on {
-  background: var(--glass);
+  background: var(--pill);
   color: var(--text);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2), inset 0 0 0 1px var(--border-strong);
 }
 
-:root[data-theme='light'] .ovm-seg button.on {
-  background: #fff;
-}
-
-/* Мониторы во всю ширину карточки, в пропорциях разрешений, снизу по одной линии (как в параметрах Windows) */
+/*
+ * Мониторы — строками: значок в пропорциях монитора, рядом разрешение и что будет по нажатию. Раньше подписи стояли
+ * внутри самих значков и не помещались: вертикальный монитор и третий по счёту слишком узкие.
+ */
 .ovm-mons {
-  display: flex;
-  align-items: flex-end;
+  display: grid;
   gap: var(--gap-s);
-  margin: 0 0 var(--gap-s);
+}
+
+.ovm-mons + .ovm-h {
+  margin-top: var(--gap-s);
 }
 
 .ovm-mon {
   position: relative;
-  min-width: 0;
-  border-radius: 0.7rem;
-  border: 2px solid var(--border-strong);
-  background: var(--glass-2);
   display: flex;
-  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 0.3rem;
-  padding: 0.3rem;
+  gap: 0.9rem;
+  width: 100%;
+  min-height: 3.5rem;
+  padding: 0.45rem 0.95rem 0.45rem 0.6rem;
+  text-align: left;
+  border-radius: 1rem;
+  border: 1.5px solid var(--border-strong);
+  background: var(--glass-2);
   overflow: hidden;
   transition:
-    border-color 0.2s,
-    transform 0.2s var(--ease),
-    background 0.2s;
-}
-
-/* Монитор один: схема поуже, по центру. */
-.ovm-mons.single {
-  justify-content: center;
-}
-
-.ovm-mons.single .ovm-mon {
-  width: 62%;
+    border-color 0.15s,
+    background 0.15s,
+    scale 0.18s var(--ease);
 }
 
 .ovm-mon:hover:not(:disabled) {
-  transform: translateY(-2px);
   border-color: var(--accent);
+  background: var(--glass-hover);
+}
+
+.ovm-mon > .ovm-i {
+  color: var(--accent-text);
+}
+
+.ovm-mon-pic {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 3.7rem;
+  height: 2.4rem;
 }
 
 .ovm-num {
-  font-size: 2.1rem;
-  font-weight: 750;
+  display: grid;
+  place-items: center;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 0.35rem;
+  border: 1.5px solid var(--text-faint);
+  font-size: 1.05rem;
+  font-weight: 700;
   line-height: 1;
 }
 
-.ovm-res {
+.ovm-mon .ovm-t {
+  font-variant-numeric: tabular-nums;
+}
+
+.ovm-mon .ovm-t .ovm-faint {
+  font-weight: 500;
+}
+
+.ovm-mon-act {
+  display: block;
   font-size: max(13px, 0.85rem);
-  color: var(--text-faint);
-  white-space: nowrap;
-}
-
-.ovm-go {
-  font-size: max(13px, 0.8rem);
   font-weight: 600;
+  line-height: 1.3;
   color: var(--accent-text);
-  opacity: 0;
-  transform: translateY(4px);
-  transition: 0.2s var(--ease);
-  white-space: nowrap;
-}
-
-.ovm-mon:hover .ovm-go,
-.ovm-go.show {
-  opacity: 1;
-  transform: none;
 }
 
 .ovm-mon.here {
   border-color: var(--accent);
+  background: var(--accent-soft);
   cursor: default;
-  background:
-    radial-gradient(120% 90% at 30% 20%, rgba(123, 97, 255, 0.55), transparent 60%),
-    radial-gradient(90% 80% at 85% 90%, rgba(34, 199, 238, 0.45), transparent 60%),
-    #1b1838;
+}
+
+.ovm-mon.here .ovm-num {
+  border-color: transparent;
+  background: var(--accent-grad);
   color: #fff;
 }
 
-.ovm-mon.here .ovm-res {
-  color: rgba(255, 255, 255, 0.85);
-}
-
-.ovm-mon:disabled {
-  opacity: 1;
-}
-
-.ovm-badge {
-  font-size: max(13px, 0.8rem);
-  font-weight: 650;
-  padding: 0.3rem 0.7rem;
-  border-radius: 999px;
-  background: var(--accent);
-  color: #fff;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  white-space: nowrap;
-}
-
-.ovm-badge .ovm-dot {
-  width: 0.4rem;
-  height: 0.4rem;
-  background: #fff;
-}
-
-.ovm-mon.moving::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(90deg, transparent, rgba(123, 97, 255, 0.35), transparent);
-  animation: ovm-sweep 1.1s linear infinite;
-}
-
-@keyframes ovm-sweep {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: translateX(100%);
-  }
+.ovm-mon:disabled:not(.here, .moving) {
+  opacity: 0.55;
 }
 
 /* Кнопки внутри меню */
@@ -743,16 +765,12 @@ html.player-overlay body {
   white-space: nowrap;
   transition:
     background 0.2s,
-    transform 0.15s var(--ease),
-    filter 0.2s;
+    filter 0.2s,
+    scale 0.18s var(--ease);
 }
 
 .ovm-btn:hover:not(:disabled) {
   background: var(--glass-hover);
-}
-
-.ovm-btn:active:not(:disabled) {
-  transform: scale(0.97);
 }
 
 .ovm-btn.primary {
@@ -784,7 +802,7 @@ html.player-overlay body {
   color: var(--text-faint);
   font-weight: 650;
   text-align: center;
-  margin: 0 auto calc(var(--gap-s) - var(--gap));
+  margin: 0 auto;
   padding: 0.3rem 0.9rem;
   border-radius: 999px;
   background: var(--glass);
@@ -808,15 +826,14 @@ html.player-overlay body {
   background: var(--glass);
   border: 1px solid var(--border-strong);
   border-radius: 1.2rem;
-  box-shadow: var(--shadow-lg);
-  cursor: zoom-in;
-  animation: ovm-rise 0.4s var(--ease) both;
-  animation-delay: 0.1s;
-  transition: background 0.2s;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, scale 0.18s var(--ease);
 }
 
 .ovm-acc:hover {
   background: var(--glass-hover);
+  border-color: var(--accent);
 }
 
 .ovm-acc.lifted {
@@ -856,12 +873,12 @@ html.player-overlay body {
   position: fixed;
   inset: 0;
   z-index: 20;
-  background: rgba(5, 6, 10, 0.52);
-  backdrop-filter: blur(5px);
+  /* Без backdrop-filter: в прозрачном окне поверх игры размытие мигает при появлении и стоит кадров. */
+  background: rgba(5, 6, 10, 0.66);
 }
 
 :root[data-theme='light'] .ovm-sheet-scrim {
-  background: rgba(20, 22, 34, 0.34);
+  background: rgba(20, 22, 34, 0.5);
 }
 
 .ovm-sheet {
@@ -875,6 +892,8 @@ html.player-overlay body {
   background: var(--sheet-bg);
   box-shadow: 0 30px 90px rgba(0, 0, 0, 0.5);
   contain: layout paint;
+  transform-origin: 0 0;
+  outline: none;
 }
 
 .ovm-sheet .ovm-i {
@@ -911,7 +930,7 @@ html.player-overlay body {
   border: 1px solid var(--border);
   background: var(--glass-2);
   flex: none;
-  transition: background 0.2s;
+  transition: background 0.2s, scale 0.18s var(--ease);
 }
 
 .ovm-sheet-x:hover {
@@ -1016,6 +1035,11 @@ html.player-overlay body {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--gap-s);
   margin-top: 0.4rem;
+}
+
+/* Последняя плитка одна в ряду — во всю ширину. */
+.ovm-stats > :last-child:nth-child(3n + 1) {
+  grid-column: 1 / -1;
 }
 
 .ovm-stat {
@@ -1163,15 +1187,13 @@ html.player-overlay body {
   background: var(--bar);
   border-top: 1px solid var(--border);
   padding: var(--gap) 2rem;
-  animation: ovm-rise 0.32s var(--ease) both;
-  animation-delay: 0.05s;
 }
 
 .ovm-dock-in {
   max-width: var(--maxw);
   margin: 0 auto;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 2fr) minmax(0, 1.12fr);
   gap: var(--gap);
   align-items: stretch;
 }
@@ -1187,13 +1209,9 @@ html.player-overlay body {
   min-height: 4.6rem;
   min-width: 0;
   transition:
-    transform 0.15s var(--ease),
     box-shadow 0.25s,
-    filter 0.2s;
-}
-
-.ovm-big:active {
-  transform: scale(0.98);
+    filter 0.2s,
+    scale 0.18s var(--ease);
 }
 
 .ovm-bi {
@@ -1217,6 +1235,7 @@ html.player-overlay body {
 
 .ovm-big b {
   display: block;
+  white-space: nowrap;
   font-size: 1.15rem;
   font-weight: 700;
 }
@@ -1275,15 +1294,11 @@ html.player-overlay body {
   text-align: center;
   transition:
     background 0.2s,
-    transform 0.15s var(--ease);
+    scale 0.18s var(--ease);
 }
 
 .ovm-tool:hover:not(:disabled) {
   background: var(--glass-hover);
-}
-
-.ovm-tool:active:not(:disabled) {
-  transform: scale(0.97);
 }
 
 .ovm-tool:disabled {
@@ -1311,37 +1326,23 @@ html.player-overlay body {
 
 /* Подтверждение выхода — на месте красной кнопки */
 .ovm-confirm {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 0.5rem;
-  padding: 0.8rem 1rem;
-  border-radius: 1.15rem;
-  background: var(--danger-soft);
-  border: 1.5px solid rgba(239, 68, 68, 0.55);
-  animation: ovm-rise 0.25s var(--ease) both;
-  min-width: 0;
-}
-
-.ovm-q {
-  font-weight: 700;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.ovm-qb {
   display: grid;
   grid-template-columns: 1.4fr 1fr;
   gap: 0.5rem;
+  padding: 0.5rem;
+  border-radius: 1.15rem;
+  background: var(--danger-soft);
+  border: 1.5px solid rgba(239, 68, 68, 0.55);
+  min-width: 0;
 }
 
 .ovm-yes,
 .ovm-no {
-  padding: 0.7rem 0.4rem;
+  padding: 0 0.4rem;
   border-radius: 0.8rem;
   font-weight: 700;
   white-space: nowrap;
+  transition: scale 0.18s var(--ease);
 }
 
 .ovm-yes {
@@ -1357,14 +1358,30 @@ html.player-overlay body {
 }
 
 /* ---------- Под размер экрана ---------- */
-@media (max-width: 1500px) {
+@media (max-width: 1800px) {
   .ovm-aside {
     display: none;
   }
 }
 
 /* Ноутбук и окна поуже: три колонки → две, «Экран» внизу на всю ширину */
-@media (max-width: 1180px) {
+/* Узкий экран или вертикальный монитор: две колонки */
+@media (max-width: 1180px), (max-aspect-ratio: 1/1) {
+  .ovm-big {
+    gap: 0.8rem;
+    padding-inline: 1rem;
+  }
+  .ovm-big kbd {
+    display: none;
+  }
+  /* Кнопки низа в два ряда: в одном надписям не хватает ширины. */
+  .ovm-dock-in {
+    grid-template-columns: 1fr 1fr;
+  }
+  .ovm-tools {
+    grid-column: 1 / -1;
+    order: -1;
+  }
   .ovm-grid {
     grid-template-columns: 1fr 1fr;
   }
@@ -1382,7 +1399,7 @@ html.player-overlay body {
   }
 }
 
-/* Узкий экран или вертикальный монитор: одна колонка */
+/* Совсем узкий экран: одна колонка */
 @media (max-width: 900px) {
   .ovm-top {
     padding: 0.7rem 1rem;
@@ -1417,13 +1434,6 @@ html.player-overlay body {
   .ovm-dock {
     padding: 0.8rem 1rem 1rem;
   }
-  .ovm-dock-in {
-    grid-template-columns: 1fr 1fr;
-  }
-  .ovm-tools {
-    grid-column: 1 / -1;
-    order: -1;
-  }
   .ovm-sheet-x kbd {
     display: none;
   }
@@ -1432,8 +1442,8 @@ html.player-overlay body {
   }
 }
 
-/* Низкий экран (ноутбук 768 px и ниже): всё плотнее, чтобы главное помещалось без прокрутки */
-@media (max-height: 820px) {
+/* Невысокий экран (ноутбук с масштабом 125–150 %): всё плотнее, чтобы главное помещалось без прокрутки */
+@media (max-height: 900px) {
   .ovm {
     --gap: 0.9rem;
     --gap-s: 0.55rem;
@@ -1487,8 +1497,9 @@ html.player-overlay body {
   .ovm-sheet-head {
     padding: 0.7rem var(--pad);
   }
-  .ovm-more-title {
-    margin-top: 0;
+  .ovm-slot,
+  .ovm-slot .sc-warning {
+    min-height: 2.5rem;
   }
   .ovm-dock {
     padding: var(--gap) 1.5rem;
@@ -1507,12 +1518,7 @@ html.player-overlay body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ovm,
-  .ovm-top,
-  .ovm-card,
-  .ovm-acc,
-  .ovm-dock,
-  .ovm-confirm {
+  .ovm {
     animation: none;
   }
 }

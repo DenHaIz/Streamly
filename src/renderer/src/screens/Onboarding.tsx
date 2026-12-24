@@ -1,10 +1,9 @@
-import { motion } from 'framer-motion'
 import { ArrowRight, Monitor, Moon, Sun } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Lang, ThemePref } from '@shared/types'
 import { useApp } from '@/store/app'
-import { Button, riseIn, Segmented, stagger } from '@/components/ui'
+import { Button, Segmented } from '@/components/ui'
 import { netLabel, RadminHelp } from '@/components/RadminBadge'
 import { PixelLogo } from '@/components/PixelLogo'
 
@@ -30,31 +29,27 @@ export function Onboarding() {
 
   return (
     <div className="page-inner onboarding">
-      <motion.div variants={stagger} initial="hidden" animate="show" className="onboarding-grid">
-        <motion.div variants={riseIn} className="onboarding-hero">
-          <motion.div
-            className="hero-logo"
-            initial={{ scale: 0.6, rotate: -12, opacity: 0 }}
-            animate={{ scale: 1, rotate: 0, opacity: 1 }}
-            transition={{ type: 'spring', stiffness: 220, damping: 16, delay: 0.1 }}
-          >
-            <PixelLogo size={72} />
-          </motion.div>
+      <div className="onboarding-grid">
+        <div className="onboarding-hero">
+          <div className="hero-logo">
+            <PixelLogo size={56} />
+          </div>
           <h1 className="hero-title">{t('onboarding.welcome')}</h1>
           <p className="muted hero-sub">{t('onboarding.subtitle')}</p>
-        </motion.div>
+        </div>
 
-        <motion.div variants={riseIn} className="card card-pad onboarding-form">
-          <div className="field">
-            <span className="field-label">{t('onboarding.language')}</span>
-            <Segmented<Lang>
-              value={settings.language}
-              onChange={(v) => void update({ language: v })}
-              options={[
-                { value: 'ru', label: 'Русский' },
-                { value: 'en', label: 'English' }
-              ]}
-            />
+        <div className="card card-pad onboarding-form">
+          <div className="onboarding-row">
+            <div className="field">
+              <span className="field-label">{t('onboarding.language')}</span>
+              <Segmented<Lang>
+                value={settings.language}
+                onChange={(v) => void update({ language: v })}
+                options={[
+                  { value: 'ru', label: 'Русский' },
+                  { value: 'en', label: 'English' }
+                ]}
+              />
           </div>
           <div className="field">
             <span className="field-label">{t('onboarding.theme')}</span>
@@ -68,14 +63,15 @@ export function Onboarding() {
               ]}
             />
           </div>
+          </div>
           <label className="field">
             <span className="field-label">{t('onboarding.nickname')}</span>
             <input className="input" value={nick} maxLength={24} onChange={(e) => setNick(e.target.value)} />
             <span className="field-hint">{t('onboarding.nicknameHint')}</span>
           </label>
-        </motion.div>
+        </div>
 
-        <motion.div variants={riseIn} className="card card-pad">
+        <div className="card card-pad">
           <div className="section-title">{t('onboarding.network')}</div>
           {net.links.length > 0 ? (
             <div className="pill pill-success" style={{ height: 34, padding: '0 14px' }}>
@@ -85,15 +81,15 @@ export function Onboarding() {
           ) : (
             <RadminHelp compact />
           )}
-        </motion.div>
+        </div>
 
-        <motion.div variants={riseIn} style={{ display: 'flex', justifyContent: 'flex-end' }}>
+        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
           <Button variant="primary" size="lg" disabled={!nick.trim()} loading={busy} onClick={() => void finish()}>
             {t('onboarding.start')}
             <ArrowRight size={18} />
           </Button>
-        </motion.div>
-      </motion.div>
+        </div>
+      </div>
     </div>
   )
 }

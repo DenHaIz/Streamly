@@ -11,6 +11,7 @@ import {
   probeOutcome,
   probeRates,
   probeTarget,
+  wireKbps,
   medianDelay,
   startBitrate,
   type ProbeSample
@@ -75,8 +76,9 @@ describe('UDP channel probe', () => {
     expect(slow.saturated).toBe(true)
     expect(slow.capacityKbps).toBeGreaterThanOrEqual(13000)
     expect(slow.capacityKbps).toBeLessThanOrEqual(15400)
-    // На таком канале видео — около 10 Мбит/с (80% канала минус FEC 20% и звук), а не потолок хоста 20.
-    expect(bitrateForCapacity(slow.capacityKbps, 20, 'balanced')).toBeLessThanOrEqual(10000)
+    // На таком канале видео — около 10 Мбит/с, а не потолок хоста 20.
+    // Весь поток (видео вместе с FEC, как считает Apollo) занимает не больше 70% настоящего канала.
+    expect(wireKbps(bitrateForCapacity(slow.capacityKbps, 20, 'balanced'), 20)).toBeLessThanOrEqual(15000 * 0.7)
 
     const fast = run(200000, probeTarget(20000, 20))!
     expect(fast.saturated).toBe(false)
@@ -296,6 +298,22 @@ describe('host probe budget', () => {
 })
 
 describe('congestion watch', () => {
+  it('sees that the network came back after a long gap, but not after a short one, sleep or a new path', () => {
+    const run = (gapMs: number, lost: boolean, before = true): number | undefined => {
+      const w = new CongestionWatch()
+      if (before) for (let t = 0; t <= 5000; t += 200) w.add(t, 7)
+      // Потерянные отмечаются через секунду и перемешаны с новыми ответами.
+      const list: [number, number | null][] = []
+      if (lost) for (let t = 5200; t < 5000 + gapMs; t += 200) list.push([t + 1000, null])
+      for (let t = 5000 + gapMs; t <= 6000 + gapMs; t += 200) list.push([t + 7, 7])
+      for (const [at, rtt] of list.sort((a, b) => a[0] - b[0])) w.add(at, rtt)
+      return w.returned(6000 + gapMs, 5000)
+    }
+    expect(run(6000, true)).toBe(6007)
+    expect(run(3000, true)).toBeUndefined()
+    expect(run(20_000, false)).toBeUndefined()
+    expect(run(6000, true, false)).toBeUndefined()
+  })
   it('flags a queue that holds for 3 seconds, not a single spike', () => {
     const w = new CongestionWatch()
     let t = 0
@@ -338,6 +356,27 @@ describe('congestion watch', () => {
       w.congested(t)
     }
     expect(w.congested(t)).toBe(false)
+  })
+
+  it('does not take a short outage for congestion, but sees a real queue in 4 s', () => {
+    // Обрыв: все пинги потеряны, потом ответы снова идут; потерянные отмечаются на секунду позже.
+    for (const gapMs of [1500, 3000, 4800]) {
+      const w = new CongestionWatch()
+      const list: [number, number | null][] = []
+      for (let t = 0; t <= 25_000; t += 200) list.push(t > 10_000 && t < 10_000 + gapMs ? [t + 1000, null] : [t + 7, 7])
+      let hit = false
+      for (const [at, rtt] of list.sort((a, b) => a[0] - b[0])) {
+        w.add(at, rtt)
+        hit ||= w.congested(at, 4000)
+      }
+      expect(hit).toBe(false)
+    }
+    const w = new CongestionWatch()
+    let t = 0
+    for (; t < 10_000; t += 200) w.add(t, 7)
+    const start = t
+    while (!w.congested(t, 4000) && t < start + 12_000) w.add((t += 200), 150)
+    expect(t - start).toBeLessThan(6500)
   })
 
   it('flags lost pings', () => {
@@ -477,7 +516,23 @@ describe('probe step repeat on random loss', () => {
     const { out, asked } = await measure({ lossAt: [1, 3], loss: 0.05 })
     const rates = asked.filter((a) => a.id < 32).map((a) => a.kbps)
     expect(rates.length).toBe(new Set(rates).size + 1)
+    // Вторая пачка потерь — не предел канала: ступени идут дальше, но запас под видео больше.
+    expect(out).toMatchObject({ saturated: false, capacityKbps: 39322, randomLoss: true, uneven: true, confirmed: true })
+  })
+
+  it('bad Wi-Fi: losses on both tries of a step do not stop the measurement at 8 Mbit/s', async () => {
+    const { out } = await measure({ lossAt: [1, 2], loss: 0.05 })
+    expect(out.capacityKbps).toBe(39322)
+    expect(out.uneven).toBe(true)
+  })
+
+  it('a policer just below a step looks like random losses there, but the next step shows it', async () => {
+    const { out } = await measure({ policerKbps: 23_000 })
     expect(out.saturated).toBe(true)
-    expect(out.capacityKbps).toBeGreaterThanOrEqual(9600)
+    expect(out.capacityKbps).toBeGreaterThan(20_000)
+    expect(out.capacityKbps).toBeLessThan(24_000)
+    // Потери у самого предела — не признак неровного канала: лишнего запаса не нужно (Radmin по кабелю, 39 Мбит/с).
+    expect(out.randomLoss).toBeUndefined()
+    expect(out.uneven).toBe(false)
   })
 })

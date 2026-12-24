@@ -1,16 +1,19 @@
 import { EventEmitter } from 'node:events'
 import WebSocket from 'ws'
 import { NO_INPUT, type InputPerms } from '@shared/perms'
-import { parseHostMessage, PROTOCOL_VERSION, SIGNALING_PORT, validIp, type ClientMessage, type HostMessage } from '@shared/protocol'
-import { DEFAULT_NET_ORDER, type ClientState, type DiscoveredHost, type ErrorCode, type NetMemoryEntry, type HostSource, type NetSettings, type PingStats, type QualityProfile, type StreamPolicy, type StreamPriority, type StreamSettings, type VpnKind } from '@shared/types'
-import { CLIENT_TUNING, clientMode, type ClientTuning } from '@shared/modes'
+import { parseHostMessage, PROTOCOL_VERSION, RESUME_WINDOW_MS, SIGNALING_PORT, validIp, type ClientMessage, type HostMessage } from '@shared/protocol'
+import { AUTO_BITRATE_CAP_MAX } from '@shared/quality'
+import { type ClientState, type DiscoveredHost, type ErrorCode, type NetMemoryEntry, type HostSource, type NetSettings, type PingStats, type QualityProfile, type StreamPolicy, type StreamPriority, type StreamSettings, type VpnKind } from '@shared/types'
+import { CLIENT_TUNING, clientMode, netTuning, type ClientTuning, type NetTuning } from '@shared/modes'
 import type { SecretsService, SettingsService } from '../../settings'
 import { fitResolution, streamParams, type MoonlightProcess } from '../moonlight/runner'
 import { autoProfile, lowerProfile, MIN_BITRATE, profileForBitrate, relaySuspect } from './quality'
 import type { ProbeResult } from '../net/discovery'
+import { bestPath } from '../net/path'
 import { measureChannel, ProbeClient, type AskStep } from '../net/probe'
 import {
   bitrateForCapacity,
+  isUneven,
   videoShare,
   chooseCodec,
   CongestionWatch,
@@ -26,6 +29,8 @@ import {
 } from '@shared/netprobe'
 
 export interface MoonlightLike {
+  /** Узнать хост по этому адресу до запуска (см. MoonlightRunner.prepare). */
+  prepare?(host: string): Promise<void>
   readonly available: boolean
   pair(host: string, pin: string): MoonlightProcess
   list(host: string): MoonlightProcess
@@ -69,7 +74,7 @@ export interface ClientDeps {
   /** Сколько ждать результата замера скорости (старый хост замер не поддерживает). */
   speedTestTimeoutMs?: number
   /** Подключён ли этот ПК к сети по Wi-Fi (для подсказок). */
-  wifi?: () => Promise<boolean>
+  wifi?: () => Promise<boolean | undefined>
   /** Окно Moonlight не отвечает (зависло). */
   isHung?: (pid: number) => Promise<boolean>
   /** Как часто проверять, не завис ли Moonlight. */
@@ -80,8 +85,12 @@ export interface ClientDeps {
   decoders?: () => Promise<DecoderCaps | undefined>
   /** Через какую свою сеть идём к адресу (Radmin, ZeroTier, NetBird…) — для размера видеопакета. */
   linkKind?: (address: string) => VpnKind | undefined
+  /** Дождаться прямого пути до хоста (NetBird, Tailscale) перед замером канала. */
+  settlePath?: (address: string, cancelled: () => boolean) => Promise<void>
   /** Какую сеть предпочитать, когда хост виден через несколько. */
   netPrefer?: () => NetSettings['prefer']
+  /** Разбудить туннель до хоста (NetBird, Tailscale). true — их программа видит хоста в сети. */
+  wakePath?: (address: string) => Promise<boolean>
   /** NetBird/Tailscale: до адреса напрямую (true), через ретранслятор (false) или неизвестно. */
   pathDirect?: (address: string) => boolean | undefined
   /** Пинг интернета за seconds секунд (для причины скачков пинга во время игры). */
@@ -125,6 +134,16 @@ export const POOR_WINDOW_MS = 60_000
 /** Когда проверять, помогло ли снижение (минута на новом битрейте плюс перезапуск), и что считать «помогло». */
 export const LOWER_CHECK_MS = 90_000
 export const LOWER_HELPED = 0.6
+/**
+ * Битрейт, который держит почти любой путь между друзьями (потолок «Авто» одному игроку). Потери выше него — почти
+ * всегда нехватка канала: Radmin поверх TCP упирается в ~40 Мбит/с, хотя короткий замер видит больше. Поэтому с потерями
+ * опускаемся сразу до него, а не ступенями ×0,7 раз в минуту (60 → 42 → 29 → 20 — три минуты испорченной картинки).
+ */
+export const SAFE_KBPS = 20_000
+/** Очередь в канале вместе с потерями у Moonlight: столько подряд — и снижаем. */
+const FULL_HOLD_MS = 4000
+/** Обрыв связи не короче этого Moonlight сам не переживает (checkReturned). */
+const RETURN_MIN_MS = 5000
 
 /**
  * Сколько миллисекунд из последних windowMs Moonlight сообщал о плохой связи. На Wi-Fi потери идут короткими
@@ -171,6 +190,9 @@ const CLEARED: Partial<ClientState> = {
   inputRequest: undefined,
   padIdentify: undefined
 }
+
+/** Сколько раз пробуем снова, пока туннель до хоста просыпается (с первой попыткой — около 28 с). */
+const WAKE_TRIES = 3
 
 export class ClientController extends EventEmitter {
   private state: ClientState = { phase: 'idle' }
@@ -219,6 +241,9 @@ export class ClientController extends EventEmitter {
   private closingProc: MoonlightProcess | null = null
   /** Moonlight закрылся, и мы ждём очереди на новый запуск: обрыв связи с хостом в это время — не конец игры. */
   private relaunching = false
+  /** Повторные попытки, пока просыпается туннель, и видит ли сеть хоста. */
+  private wakeTries = 0
+  private hostOnline: Promise<boolean> = Promise.resolve(false)
   /** Замеренный канал: при смене режима битрейт пересчитывается без нового замера. */
   private channel: { capacityKbps: number; fec: number; uneven: boolean; mode: StreamPriority } | null = null
   /** Токен возвращения к хосту после короткого обрыва (выдаётся при допуске). */
@@ -279,23 +304,23 @@ export class ClientController extends EventEmitter {
     const all = [...this.hosts.values()]
     const kind = (h: DiscoveredHost) => this.d.linkKind?.(h.address)
     const prefer = this.d.netPrefer?.() ?? 'auto'
-    const order = prefer === 'auto' ? DEFAULT_NET_ORDER : [prefer, ...DEFAULT_NET_ORDER.filter((k) => k !== prefer)]
-    const rank = (h: DiscoveredHost): number => {
-      const k = kind(h)
-      return k ? order.indexOf(k) : order.length
-    }
-    // Хост в нескольких сетях отвечает с каждого адреса: показываем один раз — через предпочтительную сеть.
+    // Хост в нескольких сетях отвечает с каждого адреса: показываем один раз — через выбранную или самую быструю сеть.
     // Новый хост сообщает номер запуска — сравниваем по нему; у старого — по нику и числу мест, только в разных сетях.
     const same = (o: DiscoveredHost, h: DiscoveredHost): boolean =>
       o.runId && h.runId ? o.runId === h.runId : o.name === h.name && o.maxSlots === h.maxSlots && kind(o) !== kind(h)
-    const twin = (h: DiscoveredHost): boolean =>
-      h.online && all.some((o) => o !== h && o.online && same(o, h) && (rank(o) < rank(h) || (rank(o) === rank(h) && o.address < h.address)))
+    const twin = (h: DiscoveredHost): boolean => {
+      if (!h.online) return false
+      const paths = all.filter((o) => o === h || (o.online && same(o, h))).map((o) => ({ address: o.address, kind: kind(o), rttMs: o.rttMs }))
+      return bestPath(paths, prefer)?.address !== h.address
+    }
     return all.filter((h) => !twin(h)).sort((a, b) => Number(b.online) - Number(a.online) || b.lastSeen - a.lastSeen)
   }
 
   private upsertHost(h: Omit<DiscoveredHost, 'lastSeen'>): void {
     const prev = this.hosts.get(h.address)
-    this.hosts.set(h.address, { ...prev, ...h, source: prev?.online && !h.online ? prev.source : h.source, lastSeen: Date.now() })
+    // Один неудачный замер не должен переключать сеть: рост задержки сглаживаем.
+    const rttMs = h.rttMs !== undefined && prev?.online && prev.rttMs !== undefined ? Math.min(h.rttMs, Math.round((prev.rttMs + h.rttMs) / 2)) : h.rttMs
+    this.hosts.set(h.address, { ...prev, ...h, rttMs, source: prev?.online && !h.online ? prev.source : h.source, lastSeen: Date.now() })
     this.emit('hosts', this.getHosts())
   }
 
@@ -317,7 +342,7 @@ export class ClientController extends EventEmitter {
         seen.add(r.address)
         const isRecent = recent.some((h) => h.address === r.address)
         const source: HostSource = isRecent ? 'recent' : neighbors.includes(r.address) ? 'scan' : 'broadcast'
-        this.upsertHost({ address: r.address, name: r.hostName, slotsUsed: r.slotsUsed, maxSlots: r.maxSlots, source, online: true, runId: r.runId })
+        this.upsertHost({ address: r.address, name: r.hostName, slotsUsed: r.slotsUsed, maxSlots: r.maxSlots, source, online: true, runId: r.runId, rttMs: r.rttMs })
       })
       for (const h of this.hosts.values()) {
         if (!seen.has(h.address) && h.online) this.hosts.set(h.address, { ...h, online: false })
@@ -356,6 +381,12 @@ export class ClientController extends EventEmitter {
     this.measured = false
     this.probeKbps = undefined
     this.channel = null
+    this.wide = false
+    this.wired = false
+    this.hostPolicy = null
+    this.routes = []
+    this.remeasureBelow = 0
+    this.returnedAt = -Infinity
     this.memoryLimited = false
     this.delayLowers = 0
     this.features = []
@@ -405,6 +436,8 @@ export class ClientController extends EventEmitter {
     })
     this.selfOff = { ...NO_INPUT }
     this.rttSamples = []
+    this.wakeTries = 0
+    this.hostOnline = this.d.wakePath?.(address).catch(() => false) ?? Promise.resolve(false)
 
     this.openSocket(address, attempt)
   }
@@ -413,7 +446,7 @@ export class ClientController extends EventEmitter {
   private openSocket(address: string, attempt: number): void {
     const resuming = this.resuming
     const ws = new WebSocket(`ws://${address}:${this.d.signalingPort ?? SIGNALING_PORT}`, {
-      handshakeTimeout: resuming ? 4000 : (this.d.connectTimeoutMs ?? 10_000),
+      handshakeTimeout: resuming ? 4000 : Math.round((this.d.connectTimeoutMs ?? 10_000) * (this.wakeTries ? 0.6 : 1)),
       // Самое большое сообщение хоста — кусок замера в 64 КБ.
       maxPayload: 1024 * 1024,
       perMessageDeflate: false
@@ -431,7 +464,10 @@ export class ClientController extends EventEmitter {
       if (this.pingTimer) clearInterval(this.pingTimer)
       this.pingTimer = setInterval(() => {
         if (attempt !== this.attempt || this.ws !== ws) return
-        if (performance.now() - this.lastPong > (this.d.hostSilenceMs ?? 15_000)) {
+        // Есть вторая сеть до хоста — обрыв признаём раньше: дольше ~5 с молчания Moonlight всё равно не переживает,
+        // а первая попытка вернуться идёт по прежнему адресу (короткий обрыв сеть не меняет).
+        const silence = this.d.hostSilenceMs ?? (this.routes.length && this.canResume(address) ? 8000 : 15_000)
+        if (performance.now() - this.lastPong > silence) {
           // Во время игры сначала пробуем переподключиться (трансляция Moonlight идёт отдельно).
           if (this.canResume(address)) return ws.terminate()
           if (ACTIVE.includes(this.state.phase)) return this.fail('connection_lost', 'host stopped responding')
@@ -447,9 +483,9 @@ export class ClientController extends EventEmitter {
         deviceId: s.deviceId,
         nickname: s.nickname,
         appVersion: this.d.appVersion,
-        trustToken: this.d.secrets.get().hostTokens[address],
+        trustToken: this.d.secrets.get().hostTokens[resuming ? this.resumeVia[0] : address],
         inviteCode: this.inviteCode,
-        resumeToken: this.resume?.address === address ? this.resume.token : undefined
+        resumeToken: this.resume && (this.resume.address === address || (resuming && this.resumeVia.includes(address))) ? this.resume.token : undefined
       })
     })
     ws.on('message', (data, isBinary) => {
@@ -463,7 +499,17 @@ export class ClientController extends EventEmitter {
       if (attempt !== this.attempt || this.state.phase !== 'connecting' || this.resuming) return
       // ECONNREFUSED: ПК отвечает, но Streamly на нём не в режиме хоста. Таймаут — нет связи через Radmin.
       if (e.code === 'ECONNREFUSED') return this.fail('host_not_hosting', `${address}: ${e.code}`)
-      this.fail('host_unreachable', `${address}: ${e.code ?? e.message}`)
+      const detail = `${address}: ${e.code ?? e.message}`
+      // Простаивавший туннель NetBird или Tailscale поднимается до полуминуты: пока их программа видит хоста, пробуем ещё.
+      if (this.wakeTries >= WAKE_TRIES) return this.fail('host_unreachable', detail)
+      if (this.ws === ws) this.ws = null
+      void this.hostOnline.then((online) => {
+        if (attempt !== this.attempt || this.state.phase !== 'connecting' || this.ws) return
+        if (!online) return this.fail('host_unreachable', detail)
+        this.wakeTries++
+        this.log(`no answer yet, but the VPN sees the host online: try ${this.wakeTries + 1}`)
+        this.openSocket(address, attempt)
+      })
     })
     ws.on('close', () => {
       if (attempt !== this.attempt || this.ws !== ws) return
@@ -474,7 +520,8 @@ export class ClientController extends EventEmitter {
       this.pingTimer = null
       // Повторная попытка возвращения (хост ещё не ответил или соединение снова сорвалось).
       if (this.resuming) {
-        this.resumeTimer = setTimeout(() => this.resumeTry(address, attempt), 2000)
+        // Следующий адрес — почти сразу, пауза только между кругами.
+        this.resumeTimer = setTimeout(() => this.resumeTry(attempt), this.resumeTries % this.resumeVia.length ? 300 : 2000)
         return
       }
       // Обрыв во время игры: Moonlight продолжает показывать игру, а мы возвращаемся к хосту по токену.
@@ -496,6 +543,10 @@ export class ClientController extends EventEmitter {
   private beginResume(address: string, attempt: number): void {
     this.resuming = true
     this.resumeStarted = Date.now()
+    this.silentFrom = this.lastPong
+    this.resumeVia = [address, ...this.routes]
+    this.resumeTries = 0
+    for (const a of this.routes) void this.d.wakePath?.(a).catch(() => false)
     if (!this.streamProc) {
       // Запрос на запуск ушёл в оборванное соединение: повторим его, когда хост нас пустит.
       this.restartPending = true
@@ -504,25 +555,61 @@ export class ClientController extends EventEmitter {
     this.log('signaling lost: reconnecting while the stream keeps going')
     this.set({ signalLost: true })
     // Общий срок: хост мог не узнать нас (перезапускался) и ждать подтверждения — дольше не ждём.
-    this.startTimer('resume', this.d.resumeWindowMs ?? 20_000, attempt, () => {
+    this.startTimer('resume', this.d.resumeWindowMs ?? RESUME_WINDOW_MS, attempt, () => {
       if (!this.resuming) return
       this.resuming = false
       this.fail('connection_lost', 'signaling lost and the host did not come back')
     })
-    this.resumeTry(address, attempt)
+    this.resumeTry(attempt)
   }
 
-  private resumeTry(address: string, attempt: number): void {
+  /** Адреса хоста в других общих сетях (сообщил сам хост при допуске). */
+  private routes: string[] = []
+  /** Через какие адреса возвращаемся после обрыва (первый — прежний) и какая это попытка. */
+  private resumeVia: string[] = []
+  /** Последний ответ хоста по прежнему соединению (performance.now). */
+  private silentFrom = 0
+  private resumeTries = 0
+
+  /** Очередная попытка вернуться: адреса по кругу. Radmin пропадал на 95 с, а Tailscale до того же хоста работал (2026-12-24). */
+  private resumeTry(attempt: number): void {
     this.resumeTimer = null
     if (attempt !== this.attempt || !this.resuming) return
-    if ((!this.streamProc && !this.restartPending) || Date.now() - this.resumeStarted > (this.d.resumeWindowMs ?? 20_000)) {
+    if ((!this.streamProc && !this.restartPending) || Date.now() - this.resumeStarted > (this.d.resumeWindowMs ?? RESUME_WINDOW_MS)) {
       this.resuming = false
       return this.fail('connection_lost', 'signaling lost and the host did not come back')
     }
-    this.openSocket(address, attempt)
+    this.openSocket(this.resumeVia[this.resumeTries++ % this.resumeVia.length], attempt)
+  }
+
+  /**
+   * Вернулись к хосту через другую сеть: видео тоже переводим на неё. Подобранный битрейт был для прежней сети — берём не выше
+   * ¾ и мерим канал заново (remeasureChannel).
+   */
+  private switchRoute(attempt: number, address: string): void {
+    this.log(`the previous network is gone: moving the stream to ${this.d.linkKind?.(address) ?? 'another network'}`)
+    // Качество, выбранное вручную для этого хоста, записано за прежним адресом: хост тот же, выбор остаётся.
+    const saved = this.d.settings.get().hostQuality
+    const own = this.launchAddress ? saved[this.launchAddress] : undefined
+    if (own && !saved[address] && !this.autoOn) this.d.settings.update({ hostQuality: { [address]: own } })
+    this.launchAddress = address
+    this.wide = false
+    this.channel = null
+    if (this.autoOn) this.remeasureBelow = this.state.active?.bitrateKbps ?? 0
+    this.set({ reconnecting: true })
+    if (this.streamProc) {
+      // Перезапуск — в обработчике выхода. Прежняя сеть мертва, прощаться с хостом Moonlight через неё не сможет.
+      this.restartPending = true
+      this.streamProc.kill()
+      return
+    }
+    this.restartPending = false
+    this.relaunching = true
+    this.launch(attempt, address)
   }
 
   private async onMessage(attempt: number, address: string, msg: HostMessage): Promise<void> {
+    if (msg.t === 'joinAccepted' || msg.t === 'policyUpdate') this.hostPolicy = msg.policy
     switch (msg.t) {
       case 'hostInfo':
         if (this.state.phase !== 'connecting' && !this.resuming) return
@@ -539,6 +626,10 @@ export class ClientController extends EventEmitter {
         if (this.state.phase !== 'waitingApproval' && !this.resuming) return
         if (msg.resumeToken) this.resume = { address, token: msg.resumeToken }
         this.features = msg.features ?? []
+        // Только сети, в которых есть и мы.
+        this.routes = (msg.addresses ?? []).filter((a) => a !== address && !!this.d.linkKind?.(a))
+        // Сколько хост молчал и по прежнему соединению, и по UDP.
+        const gap = this.resuming ? performance.now() - Math.max(this.silentFrom, this.watch.lastReply() ?? 0) : 0
         // Новое сигнальное соединение — новый токен UDP: прежний хост закрыл вместе со старым соединением.
         this.closeProbe()
         if (this.resuming) {
@@ -549,11 +640,13 @@ export class ClientController extends EventEmitter {
           this.resumeTimer = null
           this.admittedAt = address
           this.log('back with the host after a short drop')
-          this.set({ signalLost: false, perms: msg.perms, policy: msg.policy })
+          const moved = !!this.launchAddress && this.launchAddress !== address
+          this.set({ signalLost: false, perms: msg.perms, policy: moved ? msg.policy : this.widen(msg.policy) })
           this.sendPrefs()
+          if (moved) return this.switchRoute(attempt, address)
           void this.ensureProbe(attempt, address)
           // Трансляция шла всё это время: только проверяем, не снизил ли хост потолок, пока нас не было.
-          if (this.streamProc) return this.checkCap()
+          if (this.streamProc) return this.restartAfterGap(gap) ? undefined : this.checkCap()
           // Moonlight закрылся ради перезапуска во время обрыва — запускаем сейчас.
           if (this.restartPending && this.launchAddress) {
             this.restartPending = false
@@ -569,7 +662,7 @@ export class ClientController extends EventEmitter {
         }
         this.admittedAt = address
         this.d.settings.rememberHost(address, this.state.host?.name ?? address)
-        this.set({ phase: 'pairing', perms: msg.perms, policy: msg.policy })
+        this.set({ phase: 'pairing', perms: msg.perms, policy: this.widen(msg.policy) })
         this.sendPrefs()
         // Сопряжение целиком не может длиться бесконечно, что бы ни случилось по дороге.
         this.startTimer('pair', this.d.pairTimeoutMs ?? 90_000, attempt, () => this.fail('pair_failed', 'timeout'))
@@ -674,7 +767,7 @@ export class ClientController extends EventEmitter {
         return
       case 'policyUpdate':
         // Хост пересчитал потолок битрейта (пришли или ушли игроки).
-        this.set({ policy: msg.policy })
+        this.set({ policy: this.widen(msg.policy) })
         return this.checkCap()
       case 'pads':
         this.set({ pads: msg.list })
@@ -692,6 +785,9 @@ export class ClientController extends EventEmitter {
   /** Сопряжён ли Moonlight с хостом (по выводу `list`). Процесс отслеживается, чтобы отмена его закрывала. */
   private async isPaired(address: string, timeoutMs = 10_000): Promise<boolean> {
     this.listProc?.kill()
+    const attempt = this.attempt
+    await this.d.moonlight.prepare?.(address)
+    if (attempt !== this.attempt) return false
     let proc: MoonlightProcess
     try {
       proc = this.d.moonlight.list(address)
@@ -738,6 +834,27 @@ export class ClientController extends EventEmitter {
         })
       return
     }
+    if (this.relaunching && this.wired && this.autoOn) {
+      void this.checkUnplugged(attempt).then(() => {
+        if (attempt === this.attempt && this.state.phase === 'launching') this.relaunch(attempt, address)
+      })
+      return
+    }
+    this.relaunch(attempt, address)
+  }
+
+  /** Новый запуск в той же игре: если канал изменился, сначала короткий замер. */
+  private relaunch(attempt: number, address: string): void {
+    const before = this.remeasureBelow
+    this.remeasureBelow = 0
+    if (before && this.relaunching && this.features.includes('udpProbe')) {
+      void this.remeasureChannel(attempt, address, before)
+        .catch((e) => this.log('channel measurement failed', e))
+        .then(() => {
+          if (attempt === this.attempt && this.state.phase === 'launching') this.requestLaunch(attempt)
+        })
+      return
+    }
     this.requestLaunch(attempt)
   }
 
@@ -767,6 +884,9 @@ export class ClientController extends EventEmitter {
       this.streamProc.kill()
       this.streamProc = null
     }
+    // Moonlight знает хост по ID: без него он пошёл бы по прежнему адресу (moonlight/hosts.ts).
+    await this.d.moonlight.prepare?.(address)
+    if (attempt !== this.attempt || this.state.phase !== 'launching' || this.launchAddress !== address || this.streamProc) return
     const native = this.d.nativeResolution?.()
     this.syncAuto()
     const picked = this.effectiveStream(address)
@@ -1051,8 +1171,14 @@ export class ClientController extends EventEmitter {
     // Шаг — от битрейта, который идёт на самом деле: потолок хоста мог опустить его ниже подобранного,
     // и «снижение» оказалось бы перезапуском на том же битрейте.
     const from = active > 0 && (cur.bitrateKbps <= 0 || active < cur.bitrateKbps) ? { ...cur, bitrateKbps: active } : cur
-    const next = lowerProfile(from, base, factor)
+    // Потери намного выше надёжного битрейта: сразу до него, а подниматься потом — не к тому, на чём сломалось.
+    const high = remember && from.bitrateKbps * factor > SAFE_KBPS
+    const next = high ? profileForBitrate(SAFE_KBPS, base) : lowerProfile(from, base, factor)
     if (!next) return false
+    if (high) {
+      const goal = Math.floor((from.bitrateKbps * factor) / 500) * 500
+      if (!this.measuredAuto || this.measuredAuto.bitrateKbps > goal) this.measuredAuto = profileForBitrate(goal, base)
+    }
     const now = Date.now()
     // Снижение из-за потерь: через полторы минуты проверим, стало ли их меньше (см. checkLowerHelped).
     this.lowerCheck = remember
@@ -1099,6 +1225,54 @@ export class ClientController extends EventEmitter {
     }, this.d.autoRaiseAfterMs ?? this.tuning().raiseAfterMs)
   }
 
+  /** Канал ровный и прямой, замер подтверждён: действует широкий потолок хоста (wideCapKbps). */
+  private wide = false
+
+  /** Условия хоста с учётом широкого потолка. Пришёл второй игрок — хост его больше не даёт, и потолок обычный. */
+  private widen(p: StreamPolicy): StreamPolicy {
+    return this.wide && p.wideCapKbps && p.maxBitrateKbps > 0 ? { ...p, maxBitrateKbps: Math.max(p.maxBitrateKbps, Math.min(p.wideCapKbps, this.net().wideKbps)) } : p
+  }
+
+  /** Игрок подключён кабелем (узнаём перед замером). Неизвестно — считаем, что Wi-Fi. */
+  private wired = false
+
+  /** Условия хоста как есть, без широкого потолка (widen). */
+  private hostPolicy: StreamPolicy | null = null
+
+  /** Кабель вынули посреди игры, и мы на Wi-Fi: настройки для кабеля (доля, широкий потолок) больше не подходят, канал мерим заново. */
+  private async checkUnplugged(attempt: number): Promise<void> {
+    const wifi = await this.d.wifi?.().catch(() => undefined)
+    if (attempt !== this.attempt || wifi !== true) return
+    const was = this.net()
+    this.wired = false
+    const now = this.net()
+    if (was.maxShare === now.maxShare && was.wideKbps === now.wideKbps) return
+    this.log('the cable is unplugged: measuring the channel over Wi-Fi')
+    this.wide = false
+    this.channel = null
+    if (this.hostPolicy) this.set({ policy: this.hostPolicy })
+    this.remeasureBelow ||= this.state.active?.bitrateKbps ?? 0
+  }
+
+  private net(address = this.launchAddress): NetTuning {
+    return netTuning(address ? this.d.linkKind?.(address) : undefined, this.wired)
+  }
+
+  /**
+   * До какого широкого потолка мерить канал (0 — только до обычного). Нужен прямой путь: NetBird и Tailscale сообщают о нём,
+   * Radmin — нет, но его ретранслятор виден в замере (неровный канал).
+   */
+  private wideCap(address: string): number {
+    const direct = this.d.pathDirect?.(address)
+    if (this.mode() === 'stable' || !(direct === true || (direct === undefined && this.d.linkKind?.(address) === 'radmin'))) return 0
+    return Math.min(this.state.policy?.wideCapKbps ?? 0, this.net(address).wideKbps)
+  }
+
+  /** Предел доли канала для сети, через которую идём к хосту (NET_TUNING). */
+  private maxShare(): number {
+    return this.net().maxShare
+  }
+
   /** Режим трансляции: свой или хоста («Как у хоста»). */
   private mode(): StreamPriority {
     return clientMode(this.d.settings.get().stream.priority, this.state.policy?.mode)
@@ -1126,8 +1300,10 @@ export class ClientController extends EventEmitter {
     if (!ch || ch.mode === mode || !this.auto || !this.probeKbps) return
     ch.mode = mode
     const s = this.d.settings.get().stream
-    const cap = this.state.policy?.maxBitrateKbps ?? 0
-    const fromChannel = bitrateForCapacity(ch.capacityKbps, ch.fec, mode, ch.uneven)
+    let cap = this.state.policy?.maxBitrateKbps ?? 0
+    // «Стабильно» — без широкого потолка: там важнее запас.
+    if (mode === 'stable' && this.wide && cap > 0) cap = Math.min(cap, AUTO_BITRATE_CAP_MAX)
+    const fromChannel = bitrateForCapacity(ch.capacityKbps, ch.fec, mode, ch.uneven, this.maxShare())
     const next = cap > 0 ? Math.min(fromChannel, cap) : fromChannel
     const ratio = next / this.probeKbps
     this.probeKbps = next
@@ -1158,14 +1334,26 @@ export class ClientController extends EventEmitter {
     this.set({ measuring: true })
     const address = this.launchAddress
     const s = this.d.settings.get().stream
-    const cap = this.state.policy?.maxBitrateKbps ?? 0
+    let cap = this.state.policy?.maxBitrateKbps ?? 0
     const fec = this.state.policy?.fecPercent ?? 20
     let probeKbps: number | undefined
     let speedMbps: number | undefined
-    const udp = address && this.features.includes('udpProbe') ? await this.measureUdp(attempt, address, cap, fec).catch((e) => (this.log('udp probe failed', e), null)) : null
+    if (address) await this.d.settlePath?.(address, () => attempt !== this.attempt).catch((e) => this.log('path wait failed', e))
+    if (attempt !== this.attempt) return
+    this.wired = (await this.d.wifi?.().catch(() => undefined)) === false
+    if (attempt !== this.attempt) return
+    const wideCap = address && cap > 0 ? this.wideCap(address) : 0
+    const udp = address && this.features.includes('udpProbe') ? await this.measureUdp(attempt, address, Math.max(cap, wideCap), fec).catch((e) => (this.log('udp probe failed', e), null)) : null
     if (attempt !== this.attempt) return
     if (udp) {
-      const fromChannel = bitrateForCapacity(udp.capacityKbps, fec, this.mode(), udp.uneven)
+      // Пока мерили, мог прийти второй игрок: тогда wideCapKbps в условиях уже нет.
+      // Случайные потери Wi-Fi (randomLoss) не мешают: на WireGuard они от битрейта не зависят.
+      this.wide = wideCap > cap && !!udp.confirmed && !isUneven(udp)
+      if (this.wide && this.state.policy) {
+        this.set({ policy: this.widen(this.state.policy) })
+        cap = this.state.policy.maxBitrateKbps
+      }
+      const fromChannel = bitrateForCapacity(udp.capacityKbps, fec, this.mode(), udp.uneven, this.maxShare())
       probeKbps = cap > 0 ? Math.min(fromChannel, cap) : fromChannel
       speedMbps = udp.capacityKbps / 1000
       this.channel = { capacityKbps: udp.capacityKbps, fec, uneven: !!udp.uneven, mode: this.mode() }
@@ -1266,7 +1454,7 @@ export class ClientController extends EventEmitter {
       })
     // Пакеты ступеней (десятки тысяч отметок времени) после замера не нужны: сокет живёт всю игру ради пингов.
     return measureChannel(pc, ask, probeTarget(cap, fec), () => attempt !== this.attempt || this.probeClient !== pc, {
-      share: (uneven) => videoShare(this.mode(), uneven),
+      share: (uneven) => videoShare(this.mode(), uneven, this.maxShare()),
       retryPauseMs: this.d.probeRetryPauseMs
     }).finally(() => pc.clearSteps())
   }
@@ -1287,7 +1475,8 @@ export class ClientController extends EventEmitter {
       let queueMs: number | undefined
       if (this.probeClient) {
         queueMs = Math.round(this.watch.current(now).queueMs)
-        if (playing) congested = this.watch.congested(now)
+        // Кадры уже теряются и очередь выросла — канал точно забит: ждать все 8 с незачем.
+        if (playing) congested = this.watch.congested(now, this.state.poorNetwork ? FULL_HOLD_MS : undefined)
         else this.watch.clearHold()
       }
       if (queueMs !== this.state.queueMs || congested !== !!this.state.congested) this.set({ queueMs, congested })
@@ -1298,6 +1487,7 @@ export class ClientController extends EventEmitter {
       }
       if (playing) this.checkSpikes(attempt, now)
       if (!playing) return
+      if (this.checkReturned(now)) return
       this.checkPoorShare()
       if (congested) {
         if (this.autoRaiseTimer) clearTimeout(this.autoRaiseTimer)
@@ -1308,6 +1498,32 @@ export class ClientController extends EventEmitter {
       }
       this.trackClean(congested || !!this.state.poorNetwork)
     }, 1000)
+  }
+
+  private returnedAt = -Infinity
+
+  /**
+   * Связь пропадала дольше RETURN_MIN_MS и вернулась (по нашим пингам). Moonlight сам так быстро не оживёт: его управляющий
+   * канал повторяет запросы всё реже и через 10 с сдаётся — на замере (обрыв 6 с, 2026-12-24) картинка стояла ещё
+   * 16 с после возвращения сети. Перезапускаем трансляцию сразу.
+   */
+  private checkReturned(now: number): boolean {
+    if (now - this.returnedAt < 15_000) return false
+    const gap = this.watch.returned(now, RETURN_MIN_MS)
+    if (gap === undefined) return false
+    this.returnedAt = now
+    return this.restartAfterGap(gap)
+  }
+
+  /** Перезапустить трансляцию после обрыва длиной gap мс, если сама она его пережить не могла. */
+  private restartAfterGap(gap: number): boolean {
+    if (gap < RETURN_MIN_MS || this.state.phase !== 'streaming' || !this.streamProc) return false
+    // Трансляция запущена уже после обрыва: её он не касался.
+    if (Date.now() - this.streamStartedAt < gap) return false
+    if (!this.takeReconnect()) return false
+    this.log(`network came back after ${(gap / 1000).toFixed(1)} s: restarting the stream`)
+    this.set({ reconnecting: true })
+    return this.restartStream(true)
   }
 
   private spikeCheckAt = -Infinity
@@ -1332,9 +1548,19 @@ export class ClientController extends EventEmitter {
     const after = poorMsWithin(this.poorSpans, now)
     if (after < c.poorMs * LOWER_HELPED) return
     this.lowerUseless = true
+    // Ровный прямой канал NetBird или Tailscale (wide) — исключение: там потери Wi-Fi от битрейта не зависят (серия
+    // 2026-12-24: 1,6% кадров на 20 Мбит/с и 1,9% на 40), и оставаться на 20 — терять чёткость зря.
+    if (c.prev.bitrateKbps > SAFE_KBPS && !(this.wide && this.net().lossIndependent)) {
+      // Терялось и на высоком, и на надёжном битрейте: линия плохая, но возвращаться к высокому тем более незачем.
+      this.log(`auto quality: lowering did not help (poor ${Math.round(c.poorMs / 1000)} s a minute before, ${Math.round(after / 1000)} s after), staying at ${this.auto?.bitrateKbps} kbps`)
+      this.set({ lossNotBitrate: true })
+      return
+    }
     if (this.launchAddress) this.d.settings.rememberNet(this.launchAddress, c.prevMemory ?? null)
     this.log(`auto quality: lowering did not help (poor ${Math.round(c.poorMs / 1000)} s a minute before, ${Math.round(after / 1000)} s after): losses are not from the bitrate, back to ${c.prev.bitrateKbps} kbps`)
     this.auto = c.prev
+    // Цель подъёма опускали до 70% от того, на чём терялось: битрейт ни при чём — цель прежняя.
+    if (this.measuredAuto && this.measuredAuto.bitrateKbps < c.prev.bitrateKbps) this.measuredAuto = c.prev
     this.lastAutoLower = now
     this.poorSpans = []
     this.set({ autoLowered: !!this.measuredAuto && c.prev.bitrateKbps < this.measuredAuto.bitrateKbps, lossNotBitrate: true })
@@ -1384,16 +1610,46 @@ export class ClientController extends EventEmitter {
   }
 
   /**
-   * Канал забит 8 с подряд: снижаем битрейт (×0,75) — не больше одного раза за подключение и не раньше чем
+   * Канал забит и Moonlight теряет кадры (канал упал посреди игры): снижаем вдвое и, раз трансляция всё равно
+   * перезапускается, тут же заново мерим канал (remeasureChannel) — иначе спускались бы ступенями раз в минуту.
+   *
+   * Только очередь, без потерь, 8 с подряд: снижаем битрейт (×0,75) — не больше одного раза за подключение и не раньше чем
    * через минуту после прошлого снижения. Очередь бывает и не из-за нашего потока (кто-то качает в той же сети,
    * ретранслятор, Wi-Fi), и снижать её раз за разом — значит перезапускать игру без пользы. Дальше — только
    * по потерям у Moonlight.
    */
   private lowerForCongestion(): void {
     if (!this.d.settings.get().stream.autoQuality) return
-    if (Date.now() - this.lastAutoLower < (this.d.congestionLowerGapMs ?? 60_000)) return
-    if (this.delayLowers >= 1) return
-    if (this.lowerQuality('congestion', 0.75, false)) this.delayLowers++
+    const full = !!this.state.poorNetwork
+    if (Date.now() - this.lastAutoLower < (this.d.congestionLowerGapMs ?? (full ? 25_000 : 60_000))) return
+    if (this.delayLowers >= (full ? 3 : 1)) return
+    const before = this.state.active?.bitrateKbps ?? 0
+    if (!this.lowerQuality(full ? 'channel is full, frames are lost' : 'congestion', full ? 0.5 : 0.75, false)) return
+    this.delayLowers++
+    if (full && before > 0) this.remeasureBelow = before
+  }
+
+  /** Канал упал посреди игры: при перезапуске измерить его заново. Значение — битрейт, на котором он забился. */
+  private remeasureBelow = 0
+
+  /** Быстрый замер между остановкой и новым запуском трансляции (~5 с). Не удался — остаётся снижение вдвое. */
+  private async remeasureChannel(attempt: number, address: string, before: number): Promise<void> {
+    const fec = this.state.policy?.fecPercent ?? 20
+    const udp = await this.measureUdp(attempt, address, before, fec)
+    if (attempt !== this.attempt || !udp || !this.autoOn) return
+    const kbps = bitrateForCapacity(udp.capacityKbps, fec, this.mode(), udp.uneven, this.maxShare())
+    // Не выше ¾ прежнего, даже если канал уже ожил: только что он не справлялся. Подъём — потом, как обычно.
+    const next = Math.min(kbps, Math.max(MIN_BITRATE, Math.round((before * 0.75) / 500) * 500))
+    const s = this.d.settings.get().stream
+    this.auto = profileForBitrate(next, s)
+    if (!this.channel) {
+      // Путь другой (сеть, Wi-Fi вместо кабеля): и подниматься потом — к тому, что держит он, а не прежний.
+      const cap = this.state.policy?.maxBitrateKbps ?? 0
+      this.probeKbps = cap > 0 ? Math.min(kbps, cap) : kbps
+      this.measuredAuto = profileForBitrate(this.probeKbps, s)
+      this.channel = { capacityKbps: udp.capacityKbps, fec, uneven: !!udp.uneven, mode: this.mode() }
+    }
+    this.log(`channel measured again: ${(udp.capacityKbps / 1000).toFixed(1)} Mbit/s -> ${next} kbps`)
   }
 
   /**

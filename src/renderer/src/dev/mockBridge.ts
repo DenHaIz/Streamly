@@ -360,7 +360,7 @@ const bridge: StreamlyBridge = {
         verdict: !address ? 'ok' : spiky ? 'route' : home ? 'wifi' : 'ok',
         alternatives: spiky ? ['netbird'] : [],
         findings: [
-          ...(jitter ? [{ id: 'homeJitter' as const, value: '148' }] : []),
+          ...(jitter ? [{ id: 'homeLoss' as const, value: '3' }, { id: 'homeJitter' as const, value: '148' }] : []),
           { id: 'dpi', value: 'winws2, WinDivert' },
           ...(home ? [{ id: 'wifiPower' as const, value: '3', fix: 'wifiPower' as const }] : []),
           ...(long && home ? [{ id: 'wifiScan' as const, value: '60' }] : [])

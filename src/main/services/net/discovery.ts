@@ -113,13 +113,15 @@ export function neighborsFromArp(stdout: string, link: VpnLink): string[] {
 
 export interface ProbeResult extends DiscoveryReply {
   address: string
+  /** Задержка до ответа (меньшая из двух попыток: первая может будить туннель). */
+  rttMs: number
 }
 
 /**
  * Клиент: ищет хосты. В каждой своей сети (Radmin, ZeroTier) шлёт broadcast с её адреса и unicast
  * каждому известному адресу (соседи из ARP, недавние хосты) — с адреса той сети, в которой он лежит:
  * с адреса другой сети ответ не дошёл бы. Адреса вне своих сетей (отладка по LAN) — с сокета без привязки.
- * Ответы собирает в течение windowMs.
+ * Ответы собирает в течение windowMs; onFound повторяется, если вторая попытка показала заметно меньшую задержку.
  */
 export function probeHosts(opts: {
   links: VpnLink[]
@@ -145,7 +147,7 @@ export function probeHosts(opts: {
     let closed = false
     const sockets: Socket[] = []
     const timers: NodeJS.Timeout[] = []
-    const senders: ((first: boolean) => void)[] = []
+    const senders: { first: boolean; run: () => void }[] = []
     const finish = (): void => {
       if (closed) return
       closed = true
@@ -159,20 +161,24 @@ export function probeHosts(opts: {
       }
       resolve([...results.values()])
     }
-    let pending = groups.length
+    // У каждой попытки свой сокет: опоздавший ответ на первую не примем за быстрый ответ на вторую.
+    const tries = groups.flatMap((g) => [true, false].map((first) => ({ g, first })))
+    let pending = tries.length
     const ready = (): void => {
       if (--pending > 0 || closed) return
-      senders.forEach((f) => f(true))
+      const run = (first: boolean): void => senders.forEach((x) => x.first === first && x.run())
+      run(true)
       // Повтор на случай потери первого пакета (как до 0.6.2 — без общего broadcast 255.255.255.255).
       timers.push(
-        setTimeout(() => senders.forEach((f) => f(false)), 600),
+        setTimeout(() => run(false), 600),
         setTimeout(finish, opts.windowMs ?? 2500)
       )
     }
-    for (const g of groups) {
+    for (const { g, first } of tries) {
       const s = createSocket('udp4')
       sockets.push(s)
       let settled = false
+      let sentAt = 0
       const settle = (): void => {
         if (settled) return
         settled = true
@@ -182,8 +188,11 @@ export function probeHosts(opts: {
       s.on('error', settle)
       s.on('message', (msg, rinfo) => {
         const r = parseDiscoveryReply(msg)
-        if (!r || results.has(rinfo.address)) return
-        const res = { ...r, address: rinfo.address }
+        if (!r) return
+        const rttMs = Math.max(1, Math.round(performance.now() - sentAt))
+        const prev = results.get(rinfo.address)
+        if (prev && prev.rttMs - rttMs < 3) return
+        const res = { ...r, address: rinfo.address, rttMs }
         results.set(rinfo.address, res)
         opts.onFound?.(res)
       })
@@ -206,13 +215,14 @@ export function probeHosts(opts: {
           }
         }
         const link = g.link
-        senders.push((first) => {
+        senders.push({ first, run: () => {
+          sentAt = performance.now()
           if (link && broadcast) {
             send(broadcastOf(link))
             if (first) send('255.255.255.255')
           }
           g.targets.forEach(send)
-        })
+        } })
         settle()
       })
     }

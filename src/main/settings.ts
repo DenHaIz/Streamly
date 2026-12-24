@@ -202,7 +202,7 @@ export function normalizeSettings(s: Settings): Settings {
       maxBitrateKbps: maxBitrateIn === 0 || maxBitrateIn === -1 ? maxBitrateIn : clampInt(maxBitrateIn, 2000, 150000, d.host.maxBitrateKbps),
       keepHostAudio: bool(s.host?.keepHostAudio, d.host.keepHostAudio),
       chatRouting: bool(s.host?.chatRouting, d.host.chatRouting),
-      lossProtection: oneOf(lossAuto, ['auto', 'low', 'normal', 'high'] as const, d.host.lossProtection),
+      lossProtection: oneOf(lossAuto, ['auto', 'low', 'normal', 'high', 'max'] as const, d.host.lossProtection),
       encoderPreset: oneOf(presetAuto, ['auto', 'latency', 'balanced', 'quality', 'custom'] as const, d.host.encoderPreset),
       encoderCustom: normalizeEncoder(s.host?.encoderCustom),
       notifyRequests: bool(s.host?.notifyRequests, d.host.notifyRequests),

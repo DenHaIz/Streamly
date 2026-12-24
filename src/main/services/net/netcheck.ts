@@ -27,7 +27,7 @@ function Get-StreamlyGateway {
 `
 
 /** Пинги шлюза: строка «g <адрес> <1 — Wi-Fi>», затем по строке на пинг («p 3» или «p x»). */
-export function gatewayPingScript(count: number, intervalMs: number): string {
+export function gatewayPingScript(count: number, intervalMs: number, timeoutMs = 900): string {
   const n = Math.max(1, Math.min(2000, Math.floor(count)))
   const iv = Math.max(50, Math.min(5000, Math.floor(intervalMs)))
   return `$ErrorActionPreference = 'SilentlyContinue'
@@ -40,7 +40,7 @@ $p = New-Object System.Net.NetworkInformation.Ping
 $sw = [Diagnostics.Stopwatch]::StartNew()
 for ($i = 0; $i -lt ${n}; $i++) {
   $r = $null
-  try { $r = $p.Send($g.gw, 900) } catch {}
+  try { $r = $p.Send($g.gw, ${Math.max(50, Math.min(5000, Math.floor(timeoutMs)))}) } catch {}
   if ($r -and $r.Status -eq 'Success') { [Console]::Out.WriteLine('p ' + $r.RoundtripTime) } else { [Console]::Out.WriteLine('p x') }
   $w = ($i + 1) * ${iv} - $sw.ElapsedMilliseconds
   if ($w -gt 0) { Start-Sleep -Milliseconds $w }
@@ -213,6 +213,19 @@ export function gatewayBad(s: PingStats | undefined, samples: Samples | undefine
 }
 
 /**
+ * Редкие потери до роутера: по частым пингам (каждые 50 мс), раз в сколько секунд пропадает связь. Четыре пинга в секунду
+ * их почти не видят (меньше 1%), а в игре каждая — испорченный кадр: на офисном Wi-Fi ноутбука 12 потерь из 1325 давали
+ * рывок раз в 3 с при пинге 1 мс и сигнале 80%. Подряд идущие потери — один эпизод. Реже раза в 6 с — норма для Wi-Fi.
+ * Больше 10% — не связь, а роутер, который ограничивает ответы на пинг (настоящие потери такой силы видит gatewayBad).
+ */
+export function lossPeriod(samples: Samples, seconds: number): number | undefined {
+  const lost = samples.filter((x) => x === null).length
+  if (samples.length < 100 || lost / samples.length > 0.1) return undefined
+  const episodes = samples.filter((x, i) => x === null && (i === 0 || samples[i - 1] !== null)).length
+  return episodes >= Math.max(4, seconds / 6) ? Math.max(1, Math.round(seconds / episodes)) : undefined
+}
+
+/**
  * Фоновый поиск сетей Wi-Fi: скачки до роутера через ровные промежутки (разброс меньше 20%).
  * Скачки ближе 1,5 с друг к другу — один эпизод. Нужны хотя бы 3 эпизода. Возвращает период в секундах.
  */
@@ -252,9 +265,9 @@ export async function netInfo(): Promise<NetInfo | undefined> {
   return parseNetInfo(await runPs(NETINFO_SCRIPT, 25_000))
 }
 
-export async function pingGateway(count: number, intervalMs: number): Promise<GatewayPing> {
+export async function pingGateway(count: number, intervalMs: number, timeoutMs?: number): Promise<GatewayPing> {
   if (process.platform !== 'win32') return { samples: [] }
-  return parseGatewayPing(await runPs(gatewayPingScript(count, intervalMs), count * intervalMs + 15_000), count)
+  return parseGatewayPing(await runPs(gatewayPingScript(count, intervalMs, timeoutMs), count * intervalMs + 15_000), count)
 }
 
 /** Энергосбережение Wi-Fi от сети — «Максимальная производительность». Права администратора не нужны. */

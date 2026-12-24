@@ -1,6 +1,6 @@
 import type { QualityProfile, Resolution, StreamSettings } from '@shared/types'
 
-/** Доля замеренного канала под видео: остальное — избыточные пакеты (FEC до 30%), звук и запас на всплески. */
+/** Доля замеренного канала под видео: остальное — звук и запас на всплески. */
 const CHANNEL_SHARE = 0.6
 export const MIN_BITRATE = 2500
 const RES_ORDER: Resolution[] = ['720', '1080', '1440', '4K', 'auto']

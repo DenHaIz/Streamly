@@ -1,12 +1,12 @@
 import { AnimatePresence, motion, MotionConfig } from 'framer-motion'
 import { ArrowLeft, Bell, CheckCircle2, Info, TriangleAlert, X } from 'lucide-react'
-import { useEffect, useRef, type ComponentType } from 'react'
+import { useEffect, useRef, type ComponentType, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import type { InputPerms } from '@shared/perms'
 import { useApp, type Screen } from '@/store/app'
 import { useResolvedTheme } from '@/lib/theme'
-import { IconButton, spring } from '@/components/ui'
+import { listItem, useLeaving } from '@/components/ui'
 import { RadminBadge } from '@/components/RadminBadge'
 import { PixelLogo } from '@/components/PixelLogo'
 import { DiagnosticsModal } from '@/components/Diagnostics'
@@ -23,13 +23,6 @@ const SCREENS: Record<Screen, ComponentType> = {
   host: Host,
   connect: Connect,
   settings: SettingsScreen
-}
-
-// Только opacity и transform: они считаются на композиторе и не тормозят даже на слабых видеокартах.
-const pageVariants = {
-  enter: (dir: number) => ({ opacity: 0, x: dir * 48, scale: 0.985 }),
-  center: { opacity: 1, x: 0, scale: 1 },
-  exit: (dir: number) => ({ opacity: 0, x: dir * -36, scale: 0.985 })
 }
 
 /** Окно неактивно или скрыто: ставим бесконечные CSS-анимации на паузу (html[data-idle]). */
@@ -52,22 +45,18 @@ function useIdleFlag(): void {
   }, [])
 }
 
-function TitleBar() {
+function TitleBar({ screen }: { screen: Screen }) {
   const { t } = useTranslation()
-  const screen = useApp((s) => s.screen)
   const back = useApp((s) => s.back)
   const canBack = screen !== 'home' && screen !== 'onboarding'
   return (
     <header className="titlebar">
-      <AnimatePresence initial={false}>
-        {canBack && (
-          <motion.div initial={{ opacity: 0, width: 0, x: -8 }} animate={{ opacity: 1, width: 36, x: 0 }} exit={{ opacity: 0, width: 0, x: -8 }} transition={spring}>
-            <IconButton label={t('common.back')} onClick={back}>
-              <ArrowLeft size={18} />
-            </IconButton>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {canBack && (
+        <button className="btn btn-sm back-btn no-drag" onClick={back}>
+          <ArrowLeft size={16} />
+          {t('common.back')}
+        </button>
+      )}
       <div className="brand">
         <PixelLogo size={22} className="brand-mark" />
         Streamly
@@ -94,12 +83,9 @@ export function Toasts() {
           return (
             <motion.div
               key={t.id}
-              layout
+              layout="position"
               className="toast"
-              initial={{ opacity: 0, y: 24, scale: 0.92 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, x: 60, transition: { duration: 0.2 } }}
-              transition={spring}
+              {...listItem}
             >
               <div className="toast-icon" style={{ color: color[t.tone], background: bg[t.tone] }}>
                 <Icon size={17} />
@@ -116,7 +102,7 @@ export function Toasts() {
                   {t.action.label}
                 </button>
               )}
-              <button className="btn btn-ghost icon-btn" style={{ width: 28, height: 28 }} onClick={() => dismiss(t.id)} aria-label={tr('common.close')}>
+              <button className="btn btn-plain icon-btn" style={{ width: 28, height: 28 }} onClick={() => dismiss(t.id)} aria-label={tr('common.close')}>
                 <X size={15} />
               </button>
             </motion.div>
@@ -221,32 +207,28 @@ function useGlobalNotifications(): void {
 
 export function App() {
   const screen = useApp((s) => s.screen)
-  const direction = useApp((s) => s.direction)
   useResolvedTheme()
   useGlobalNotifications()
   useIdleFlag()
+  const direction = useApp((s) => s.direction)
   const Page = SCREENS[screen]
+  // Первый экран после запуска стоит на месте; дальше прошлый и новый сменяют друг друга одним движением.
+  const { from, moved } = useLeaving(screen)
+  const Leaving = from && from !== screen ? SCREENS[from] : null
   return (
     <MotionConfig reducedMotion="user">
     <div className="app">
       <div className="aurora" />
-      <TitleBar />
+      <TitleBar screen={screen} />
       <main className="content">
-        <AnimatePresence mode="popLayout" custom={direction} initial={false}>
-          <motion.div
-            key={screen}
-            className="page"
-            layoutScroll
-            custom={direction}
-            variants={pageVariants}
-            initial="enter"
-            animate="center"
-            exit="exit"
-            transition={{ type: 'spring', stiffness: 300, damping: 32, opacity: { duration: 0.22 } }}
-          >
-            <Page />
-          </motion.div>
-        </AnimatePresence>
+        {Leaving && (
+          <div key={from} className="page page-out" style={{ '--dir': direction } as CSSProperties} inert aria-hidden>
+            <Leaving />
+          </div>
+        )}
+        <div key={screen} className={`page ${moved ? 'page-in' : ''}`} style={{ '--dir': direction } as CSSProperties}>
+          <Page />
+        </div>
       </main>
       <Toasts />
       <DiagnosticsModal />

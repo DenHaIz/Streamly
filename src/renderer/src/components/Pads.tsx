@@ -1,4 +1,3 @@
-import { AnimatePresence, motion } from 'framer-motion'
 import { Check, ChevronLeft, Gamepad2, RefreshCw, RotateCcw, SkipForward, Wrench } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -47,7 +46,7 @@ export function PadsCard() {
         <Gamepad2 size={14} />
         {t('pads.title')}
         <span className="spacer" />
-        <Button size="sm" variant="ghost" icon={<RefreshCw size={13} className={busy ? 'spin' : undefined} />} onClick={() => void refresh()} disabled={busy}>
+        <Button size="sm" icon={<RefreshCw size={14} className={busy ? 'spin' : undefined} />} onClick={() => void refresh()} disabled={busy}>
           {t('pads.refresh')}
         </Button>
       </div>
@@ -226,17 +225,10 @@ function PadWizard({ pad, onClose, onSaved, existing }: { pad: PadDeviceView | n
             {existing ? ` · ${t('pads.overwrite')}` : ''}
           </div>
           <div className="pad-progress">
-            <motion.div className="pad-progress-bar" animate={{ width: `${Math.round(progress * 100)}%` }} transition={{ type: 'spring', stiffness: 260, damping: 30 }} />
+            <div className="pad-progress-bar" style={{ transform: `scaleX(${progress})` }} />
           </div>
           <div className="pad-prompt" aria-live="polite">
-            <AnimatePresence mode="wait" initial={false}>
-              <motion.div
-                key={phase === 'steps' ? target : phase}
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-                transition={{ duration: 0.16 }}
-              >
+              <div key={phase === 'steps' ? target : phase} className="swap">
                 {phase === 'rest' && <div className="pad-prompt-text">{t('pads.rest')}</div>}
                 {phase === 'lost' && <div className="pad-prompt-text warn">{t('pads.lost')}</div>}
                 {phase === 'steps' && (
@@ -254,8 +246,7 @@ function PadWizard({ pad, onClose, onSaved, existing }: { pad: PadDeviceView | n
                     {!canSave && <div className="faint pad-prompt-sub warn">{t('pads.tooFew')}</div>}
                   </>
                 )}
-              </motion.div>
-            </AnimatePresence>
+              </div>
           </div>
           <div className="pad-binds">
             {PAD_STEPS.filter((s) => binds[s]).map((s) => (

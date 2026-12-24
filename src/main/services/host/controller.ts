@@ -8,6 +8,7 @@ import {
   parseClientMessage,
   PROTOCOL_VERSION,
   sanitizeNickname,
+  RESUME_WINDOW_MS,
   SIGNALING_PORT,
   versionAtLeast,
   type ClientMessage,
@@ -34,7 +35,7 @@ import type { JoinDecision } from '@shared/ipc'
 import type { ApolloApi, ApolloClient } from '../apollo/api'
 import { ApolloError } from '../apollo/api'
 import { parseDisplayDevices, parseEncoder } from '../apollo/displays'
-import { AUTO_BITRATE_CAP_MAX, autoBitrateCap } from '@shared/quality'
+import { AUTO_BITRATE_CAP_MAX, AUTO_BITRATE_CAP_WIDE, autoBitrateCap } from '@shared/quality'
 import { HOST_TUNING, hostEncoder, hostFec } from '@shared/modes'
 import type { RouterOptions, RouterState } from '../helper/helper'
 import type { ApolloInstallStatus, SetupOptions } from '../apollo/installer'
@@ -42,7 +43,7 @@ import type { ElevatedResult } from '../../elevate'
 import type { SecretsService, SettingsService, TrustedFriend } from '../../settings'
 import { DiscoveryResponder, isAllowedPeer } from '../net/discovery'
 import { ProbeHost } from '../net/probe'
-import { PROBE_MAX_KBPS } from '@shared/netprobe'
+import { PROBE_MAX_KBPS, wireKbps } from '@shared/netprobe'
 
 export type ApolloLike = Pick<
   ApolloApi,
@@ -137,6 +138,8 @@ interface Peer {
   requestId?: string
   requestedAt?: number
   status: PlayerStatus
+  /** Вернулся после обрыва: один раз сообщить, идёт ли его трансляция. */
+  tellStream?: boolean
   since: number
   pairing: boolean
   pairSpawned?: () => void
@@ -708,7 +711,7 @@ export class HostController extends EventEmitter {
       dd_configuration_option: virtual ? (h.virtualOnly ? 'ensure_only_display' : 'ensure_primary') : 'disabled',
       output_name: virtual || h.display === 'primary' ? '' : h.display,
       // Потолок битрейта на игрока: Apollo кодирует каждому отдельный поток, а исходящий канал хоста общий.
-      max_bitrate: String(h.maxBitrateKbps === -1 ? Math.round(AUTO_BITRATE_CAP_MAX * HOST_TUNING[h.mode].capFactor) : h.maxBitrateKbps),
+      max_bitrate: String(h.maxBitrateKbps === -1 ? Math.round((h.mode === 'stable' ? AUTO_BITRATE_CAP_MAX : AUTO_BITRATE_CAP_WIDE) * HOST_TUNING[h.mode].capFactor) : h.maxBitrateKbps),
       // Избыточные пакеты: потеря части пакетов восстанавливается без пропуска кадра.
       fec_percentage: String(hostFec(h)),
       // Одновременных трансляций (в Sunshine по умолчанию одна). Лимит игроков держит сам Streamly,
@@ -1213,7 +1216,11 @@ export class HostController extends EventEmitter {
         if (next === 'streaming' || p.status === 'streaming') this.send(p, { t: 'sessionState', streaming: next === 'streaming' })
         p.status = next
         changed = true
+      } else if (p.tellStream && next !== 'streaming') {
+        // Вернулся после обрыва, а его потока в Apollo уже нет: без этого он смотрел бы на застывший кадр и ждал.
+        this.send(p, { t: 'sessionState', streaming: false })
       }
+      p.tellStream = false
       const want = toApolloPerm(this.inputPaused ? NO_INPUT : effectivePerms(f.perms, p.selfOff))
       if (c.perm !== want && gen === this.gen) await this.d.apollo.setPerm(c.uuid, want).catch(() => undefined)
     }
@@ -1397,7 +1404,7 @@ export class HostController extends EventEmitter {
     const deviceId = peer.deviceId!
     this.endGrace(deviceId)
     this.log(`${peer.nickname}: signaling lost, holding the place`)
-    const timer = setTimeout(() => void this.expireGrace(deviceId), this.d.resumeGraceMs ?? 20_000)
+    const timer = setTimeout(() => void this.expireGrace(deviceId), this.d.resumeGraceMs ?? RESUME_WINDOW_MS)
     this.graces.set(deviceId, {
       deviceId,
       nickname: peer.nickname,
@@ -1689,8 +1696,9 @@ export class HostController extends EventEmitter {
     const mbps = this.upload?.mbps
     if (playing.length < 2 || troubled.length < 2 || !mbps || mbps < 5) return
     // Канал хоста упёрся, только если он отдаёт почти столько, сколько потоки игроков на потолке
-    // (видео + FEC). Иначе проблемы у игроков — их собственные (Wi-Fi, ретранслятор), а не хоста.
-    const full = (playing.length * autoBitrateCap(this.admittedCount) * 1.2) / 1000
+    // (видео + FEC, с учётом режима). Иначе проблемы у игроков — их собственные (Wi-Fi, ретранслятор), а не хоста.
+    const h = this.d.settings.get().host
+    const full = (playing.length * wireKbps(autoBitrateCap(this.admittedCount) * HOST_TUNING[h.mode].capFactor, hostFec(h))) / 1000
     if (mbps < full * 0.8) return
     const kbps = Math.round(mbps * 1000)
     if (this.uplinkUpper && now - this.uplinkUpper.at < UPLINK_MEMORY_MS && kbps >= this.uplinkUpper.kbps) return
@@ -1707,7 +1715,7 @@ export class HostController extends EventEmitter {
    */
   private autoCap(forJoin = false): number {
     const n = Math.max(1, this.admittedCount)
-    // Режим трансляции двигает таблицу: «Стабильно» ×0,75, «Отклик» ×0,85, «Качество» ×1,5.
+    // Режим трансляции двигает таблицу: «Отклик» ×0,85, «Качество» ×1,5.
     const factor = HOST_TUNING[this.d.settings.get().host.mode].capFactor
     const table = Math.floor((autoBitrateCap(n) * factor) / 500) * 500
     const max = Math.round(AUTO_BITRATE_CAP_MAX * factor)
@@ -1719,6 +1727,20 @@ export class HostController extends EventEmitter {
       cap = Math.min(cap, Math.max(floor, Math.floor((0.75 * up.kbps) / n / 500) * 500))
     }
     return cap
+  }
+
+  /**
+   * Потолок для ровного прямого канала (NetBird, Tailscale). Одному — сразу: канал он проверит замером. Нескольким —
+   * если исходящий канал хоста доказан замером и на каждого приходится больше обычного потолка (запас 40%, как в
+   * autoCap): тогда приход второго не перезапускает трансляцию первому. Канал хоста уже упирался — не даём.
+   */
+  private wideCap(): { wideCapKbps?: number } {
+    const h = this.d.settings.get().host
+    if (h.maxBitrateKbps !== -1 || h.mode === 'stable' || this.uplinkUpper) return {}
+    const n = Math.max(1, this.admittedCount)
+    const max = Math.round(AUTO_BITRATE_CAP_WIDE * HOST_TUNING[h.mode].capFactor)
+    const kbps = n === 1 ? max : Math.min(max, Math.floor((0.6 * this.uplinkLower) / n / 500) * 500)
+    return kbps > this.autoCap() ? { wideCapKbps: kbps } : {}
   }
 
   private pumpLaunches(): void {
@@ -1752,6 +1774,7 @@ export class HostController extends EventEmitter {
       hostAudio: this.routingMode ? false : h.keepHostAudio,
       // «Авто»: потолок зависит от числа игроков на момент допуска (вместе с этим игроком).
       maxBitrateKbps: h.maxBitrateKbps === -1 ? this.autoCap(forJoin) : h.maxBitrateKbps,
+      ...this.wideCap(),
       fecPercent: hostFec(h),
       mode: h.mode,
       hostWidth: mode?.width ?? 0,
@@ -1857,6 +1880,7 @@ export class HostController extends EventEmitter {
     })
     peer.admitted = true
     peer.status = 'connecting'
+    peer.tellStream = resumed
     peer.since = Date.now()
     const f = this.friend(deviceId)!
     // Хост решает, нужно ли сопряжение: знает ли Apollo этого клиента.
@@ -1894,7 +1918,7 @@ export class HostController extends EventEmitter {
     // Только Streamly 0.5+: старые версии не умеют ни возвращаться, ни сообщать, что уходят сами.
     const resumeToken = versionAtLeast(peer.appVersion, '0.5.0') ? randomBytes(18).toString('base64url') : undefined
     peer.resumeHash = resumeToken ? sha256(resumeToken) : undefined
-    this.send(peer, { t: 'joinAccepted', trustToken: token, perms: f.perms, needsPair, policy: this.policy(true), resumeToken, features: this.probe ? ['udpProbe'] : [] })
+    this.send(peer, { t: 'joinAccepted', trustToken: token, perms: f.perms, needsPair, policy: this.policy(true), resumeToken, features: this.probe ? ['udpProbe'] : [], addresses: this.addresses().slice(0, 16) })
     this.rebalance(peer)
     this.pushPads()
     const audio = this.audioView()

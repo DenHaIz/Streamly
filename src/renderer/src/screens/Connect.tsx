@@ -1,12 +1,12 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { Activity, ArrowRight, Check, Clock, MonitorPlay, PlugZap, RefreshCw, Search, Unplug, X, Stethoscope } from 'lucide-react'
+import { Activity, Check, Clock, MonitorPlay, PlugZap, RefreshCw, Search, Unplug, X, Stethoscope } from 'lucide-react'
 import { ChannelCheckModal } from '@/components/ChannelCheck'
 import { useEffect, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ClientState, DiscoveredHost, ErrorCode } from '@shared/types'
 import { useApp } from '@/store/app'
 import { api } from '@/lib/bridge'
-import { Avatar, Button, riseIn, softSpring, spring, stagger } from '@/components/ui'
+import { Avatar, Button, listItem, Swap } from '@/components/ui'
 import { RadminHelp } from '@/components/RadminBadge'
 import { showKey } from '@/components/Hotkeys'
 import { ErrorCard } from '@/components/ErrorCard'
@@ -20,31 +20,25 @@ const NETWORK_ERRORS = new Set<ErrorCode>(['host_unreachable', 'host_not_hosting
 export function Connect() {
   const client = useApp((s) => s.client)
   const online = useApp((s) => s.net.links.length > 0)
-  let body
-  if (ACTIVE.includes(client.phase)) body = <Progress key="progress" client={client} />
-  else if (client.phase === 'streaming') body = <Streaming key="streaming" client={client} />
-  else if (client.phase === 'error' || client.phase === 'ended') body = <Result key="result" client={client} />
-  else if (!online) body = <NoRadmin key="radmin" />
-  else body = <HostList key="list" />
+  const view = ACTIVE.includes(client.phase) ? 'progress' : client.phase === 'streaming' ? 'streaming' : client.phase === 'error' || client.phase === 'ended' ? 'result' : online ? 'list' : 'net'
   return (
     <div className="page-inner">
-      <AnimatePresence mode="wait">{body}</AnimatePresence>
+      <Swap k={view}>
+        {view === 'progress' && <Progress client={client} />}
+        {view === 'streaming' && <Streaming client={client} />}
+        {view === 'result' && <Result client={client} />}
+        {view === 'net' && <NoRadmin />}
+        {view === 'list' && <HostList />}
+      </Swap>
     </div>
   )
 }
 
-const fade = {
-  initial: { opacity: 0, y: 16, scale: 0.98 },
-  animate: { opacity: 1, y: 0, scale: 1 },
-  exit: { opacity: 0, y: -10, scale: 0.98 },
-  transition: softSpring
-}
-
 function NoRadmin() {
   return (
-    <motion.div className="card card-pad center-card" {...fade}>
+    <div className="card card-pad center-card net-card">
       <RadminHelp />
-    </motion.div>
+    </div>
   )
 }
 
@@ -98,11 +92,11 @@ function HostList() {
   }
 
   return (
-    <motion.div {...fade}>
+    <div>
       <div className="page-header">
         <h1 className="page-title">{t('connect.title')}</h1>
         <div className="spacer" />
-        <Button variant="ghost" icon={<RefreshCw size={16} className={searching ? 'spin' : ''} />} onClick={() => void discover(true)} disabled={searching}>
+        <Button size="lg" icon={<RefreshCw size={18} className={searching ? 'spin' : ''} />} onClick={() => void discover(true)} disabled={searching}>
           {t('connect.refresh')}
         </Button>
       </div>
@@ -115,25 +109,22 @@ function HostList() {
           <Search size={18} />
         </div>
         <div style={{ flex: 1 }}>
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.div key={searching ? 's' : hosts.length ? 'f' : 'n'} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.2 }} style={{ fontWeight: 600 }}>
-              {searching ? t('connect.searching') : hosts.some((h) => h.online) ? t('connect.found') : t('connect.nothing')}
-            </motion.div>
-          </AnimatePresence>
-          {!searching && !hosts.some((h) => h.online) && <div className="faint" style={{ fontSize: 'var(--fs-sm)', marginTop: 2 }}>{t('connect.nothingHint')}</div>}
+          <div style={{ fontWeight: 600 }}>{searching ? t('connect.searching') : hosts.some((h) => h.online) ? t('connect.found') : t('connect.nothing')}</div>
+          {/* Подсказка остаётся и во время поиска: иначе список под ней прыгал бы при каждом обновлении. */}
+          {!hosts.some((h) => h.online) && <div className="faint" style={{ fontSize: 'var(--fs-sm)', marginTop: 2 }}>{t('connect.nothingHint')}</div>}
         </div>
       </div>
 
-      <motion.div className="hosts" variants={stagger} initial="hidden" animate="show" layout>
+      <div className="hosts">
         <AnimatePresence initial={false}>
           {hosts.map((h) => (
             <HostCard key={h.address} h={h} />
           ))}
         </AnimatePresence>
-      </motion.div>
+      </div>
 
-      <motion.form className="card card-pad manual" onSubmit={submit} variants={riseIn} initial="hidden" animate="show">
-        <label className="field" style={{ flex: 1 }}>
+      <form className="card card-pad manual" onSubmit={submit}>
+        <label className="field">
           <span className="field-label">{t('connect.manual')}</span>
           <input className="input" placeholder={t('connect.manualPlaceholder')} value={manual} onChange={(e) => setManual(e.target.value.replace(/,/g, '.').replace(/[^\d.]/g, ''))} maxLength={15} inputMode="decimal" />
         </label>
@@ -142,20 +133,19 @@ function HostList() {
           variant="ghost"
           disabled={!isIp(manual.trim())}
           icon={<Stethoscope size={16} />}
-          style={{ alignSelf: 'flex-end' }}
           onClick={() => useApp.getState().openDiag({ mode: 'client', address: manual.trim() })}
         >
           {t('connect.check')}
         </Button>
-        <Button type="button" variant="ghost" disabled={!isIp(manual.trim())} icon={<Activity size={16} />} style={{ alignSelf: 'flex-end' }} onClick={() => setChannel(true)}>
+        <Button type="button" variant="ghost" disabled={!isIp(manual.trim())} icon={<Activity size={16} />} onClick={() => setChannel(true)}>
           {t('settings.channel')}
         </Button>
-        <Button type="submit" variant="primary" disabled={!isIp(manual.trim())} icon={<PlugZap size={16} />} style={{ alignSelf: 'flex-end' }}>
+        <Button type="submit" variant="primary" disabled={!isIp(manual.trim())} icon={<PlugZap size={16} />}>
           {t('connect.connect')}
         </Button>
-      </motion.form>
+      </form>
       <ChannelCheckModal open={channel} address={manual.trim()} onClose={() => setChannel(false)} />
-    </motion.div>
+    </div>
   )
 }
 
@@ -164,15 +154,9 @@ function HostCard({ h }: { h: DiscoveredHost }) {
   const full = h.online && h.slotsUsed >= h.maxSlots
   return (
     <motion.button
-      layout
-      variants={riseIn}
+      layout="position"
+      {...listItem}
       className={`card host-card ${h.online ? '' : 'offline'}`}
-      initial="hidden"
-      animate="show"
-      exit={{ opacity: 0, scale: 0.95 }}
-      whileHover={h.online && !full ? { y: -3 } : undefined}
-      whileTap={h.online && !full ? { scale: 0.98 } : undefined}
-      transition={softSpring}
       onClick={() => h.online && !full && connectOnce(h.address)}
       disabled={!h.online || full}
     >
@@ -194,7 +178,13 @@ function HostCard({ h }: { h: DiscoveredHost }) {
       ) : (
         <span className="pill">{t('common.offline')}</span>
       )}
-      {h.online && !full && <ArrowRight size={18} className="faint" />}
+      {/* Вся карточка — кнопка; «Подключиться» на ней показывает, что произойдёт. */}
+      {h.online && !full && (
+        <span className="btn btn-primary">
+          <PlugZap size={16} />
+          {t('connect.connect')}
+        </span>
+      )}
     </motion.button>
   )
 }
@@ -205,7 +195,7 @@ function Progress({ client }: { client: ClientState }) {
   const current = steps.indexOf(client.phase)
   const name = client.host?.name ?? client.host?.address ?? ''
   return (
-    <motion.div className="card card-pad center-card" {...fade}>
+    <div className="card card-pad center-card">
       <div className="connect-hero">
         <div className="pulse-ring" />
         <Avatar name={name} size={64} />
@@ -215,34 +205,27 @@ function Progress({ client }: { client: ClientState }) {
         {steps.map((s, i) => {
           const state = i < current ? 'done' : i === current ? 'active' : 'todo'
           return (
-            <motion.div key={s} className={`step step-${state}`} layout transition={spring}>
+            <div key={s} className={`step step-${state}`}>
               <span className="step-icon">{state === 'done' ? <Check size={14} /> : state === 'active' ? <span className="spinner" style={{ width: 14, height: 14, borderWidth: 2 }} /> : i + 1}</span>
               {t(`connect.steps.${s}`)}
-            </motion.div>
+            </div>
           )
         })}
       </div>
-      <AnimatePresence mode="wait">
-        {client.phase === 'waitingApproval' && (
-          <motion.p key="approval" className="muted" initial={{ opacity: 0, height: 0, marginTop: 0, marginBottom: 0 }} animate={{ opacity: 1, height: 'auto', marginTop: 8, marginBottom: 0 }} exit={{ opacity: 0, height: 0, marginTop: 0, marginBottom: 0 }} style={{ overflow: 'hidden' }}>
-            {t('connect.approvalHint')}
-          </motion.p>
-        )}
-        {client.measuring && (
-          <motion.p key="measuring" className="muted" initial={{ opacity: 0, height: 0, marginTop: 0, marginBottom: 0 }} animate={{ opacity: 1, height: 'auto', marginTop: 8, marginBottom: 0 }} exit={{ opacity: 0, height: 0, marginTop: 0, marginBottom: 0 }} style={{ overflow: 'hidden' }}>
-            {t('connect.measuring')}
-          </motion.p>
-        )}
-        {!client.measuring && (client.phase === 'pairing' || client.phase === 'launching') && (
-          <motion.p key="firewall" className="faint" initial={{ opacity: 0, height: 0, marginTop: 0, marginBottom: 0 }} animate={{ opacity: 1, height: 'auto', marginTop: 8, marginBottom: 0 }} exit={{ opacity: 0, height: 0, marginTop: 0, marginBottom: 0 }} style={{ overflow: 'hidden', fontSize: 'var(--fs-sm)' }}>
-            {t('connect.firewallHint')}
-          </motion.p>
-        )}
-      </AnimatePresence>
-      <Button variant="ghost" icon={<X size={16} />} onClick={() => void api().client.cancel()}>
+      {/* Место под подсказку занято всегда: карточка и кнопка «Отмена» не прыгают от этапа к этапу. */}
+      <p className="muted progress-hint">
+        {client.phase === 'waitingApproval'
+          ? t('connect.approvalHint')
+          : client.measuring
+            ? t('connect.measuring')
+            : client.phase === 'pairing' || client.phase === 'launching'
+              ? t('connect.firewallHint')
+              : null}
+      </p>
+      <Button size="lg" icon={<X size={18} />} onClick={() => void api().client.cancel()}>
         {t('common.cancel')}
       </Button>
-    </motion.div>
+    </div>
   )
 }
 
@@ -265,10 +248,10 @@ function Streaming({ client }: { client: ClientState }) {
   const { t } = useTranslation()
   const menuKey = useApp((s) => s.settings!.hotkeys.clientMenu || s.settings!.hotkeys.clientMenuAlt)
   return (
-    <motion.div className="card card-pad center-card stream-card" {...fade}>
-      <motion.div className="setup-orb success" initial={{ scale: 0.5, rotate: -20 }} animate={{ scale: 1, rotate: 0 }} transition={{ type: 'spring', stiffness: 260, damping: 14 }}>
+    <div className="card card-pad center-card stream-card">
+      <div className="setup-orb success">
         <MonitorPlay size={28} />
-      </motion.div>
+      </div>
       <h2 className="card-title">{t('connect.streamingTitle')}</h2>
       <div className="pill pill-danger" style={{ margin: '0 auto 12px' }}>
         <span className="dot pulse" />
@@ -284,12 +267,13 @@ function Streaming({ client }: { client: ClientState }) {
         <kbd className="kbd">{showKey(menuKey) || '—'}</kbd>
         <span>{t('connect.overlayHint')}</span>
       </div>
-      <StreamStats withMoonlight />
-      <StreamControls />
-      <Button variant="danger" icon={<Unplug size={16} />} onClick={() => void api().client.cancel()}>
+      {/* Главная кнопка экрана — сразу на виду, а не под статистикой и настройками. */}
+      <Button variant="danger-solid" size="lg" className="wide" icon={<Unplug size={18} />} onClick={() => void api().client.cancel()}>
         {t('connect.disconnect')}
       </Button>
-    </motion.div>
+      <StreamStats withMoonlight />
+      <StreamControls />
+    </div>
   )
 }
 
@@ -328,13 +312,13 @@ function Result({ client }: { client: ClientState }) {
     )
   }
   return (
-    <motion.div className="card card-pad center-card" {...fade}>
-      <motion.div className="setup-orb" initial={{ scale: 0.6 }} animate={{ scale: 1 }} transition={{ type: 'spring', stiffness: 300, damping: 15 }}>
+    <div className="card card-pad center-card">
+      <div className="setup-orb">
         <Check size={28} />
-      </motion.div>
+      </div>
       <h2 className="card-title">{t('connect.endedTitle')}</h2>
       <p className="muted">{t('connect.endedText')}</p>
-      <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: 8 }}>
+      <div className="error-actions">
         <Button onClick={() => void api().client.reset()}>{t('connect.toHosts')}</Button>
         {/* После игры с рывками — сразу проверить, где скачет пинг. */}
         {address && (
@@ -349,6 +333,6 @@ function Result({ client }: { client: ClientState }) {
         )}
       </div>
       {address && <ChannelCheckModal open={channel} address={address} onClose={() => setChannel(false)} />}
-    </motion.div>
+    </div>
   )
 }

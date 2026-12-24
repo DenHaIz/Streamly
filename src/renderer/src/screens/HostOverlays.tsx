@@ -6,12 +6,15 @@ import { inviteMessage, inviteParams } from '@shared/invite'
 import { useApp } from '@/store/app'
 import { api } from '@/lib/bridge'
 import { useResolvedTheme } from '@/lib/theme'
-import { Avatar, Button, softSpring } from '@/components/ui'
+import { Avatar, Button, Collapse, listItem, usePresence } from '@/components/ui'
 import { PixelLogo } from '@/components/PixelLogo'
 import { PlayerCard, RequestCard } from '@/screens/Host'
 import { Toasts } from '@/App'
 import { showKey } from '@/components/Hotkeys'
 import type { HotkeyName } from '@shared/types'
+
+/** Меню гаснет (.overlay-root[data-closing]) и только потом убирается; главный процесс ждёт этого, чтобы спрятать окно. */
+const TOP_CLOSE_MS = 110
 
 /** Подсказка сочетания — только если оно действительно работает (выключенное или занятое другой программой не показываем). */
 function Kbd({ name }: { name: HotkeyName }) {
@@ -29,6 +32,7 @@ export function HostMenu() {
   useResolvedTheme()
   const { t, i18n } = useTranslation()
   const open = useApp((s) => s.hostMenuOpen)
+  const mounted = usePresence(open, TOP_CLOSE_MS)
   const host = useApp((s) => s.host)
   const keys = useApp((s) => s.settings!.hotkeys)
   const toast = useApp((s) => s.toast)
@@ -57,26 +61,9 @@ export function HostMenu() {
   return (
     <MotionConfig reducedMotion="user">
       {open && <Toasts />}
-      <AnimatePresence>
-        {open && host && (
-          <motion.div
-            className="overlay-root"
-            key="hostmenu"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.16 }}
-            onMouseDown={(e) => e.target === e.currentTarget && void api().host.closeMenu()}
-          >
-            <motion.div
-              className="overlay-panel host-menu"
-              role="dialog"
-              aria-label={t('hostMenu.title')}
-              initial={{ opacity: 0, y: -18, scale: 0.96 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: -10, scale: 0.97 }}
-              transition={softSpring}
-            >
+      {mounted && host && (
+          <div className="overlay-root" data-top-menu data-closing={open ? undefined : ''} onMouseDown={(e) => e.target === e.currentTarget && void api().host.closeMenu()}>
+            <div className="overlay-panel host-menu" role="dialog" aria-label={t('hostMenu.title')}>
               <header className="overlay-head">
                 <PixelLogo size={26} />
                 <div style={{ flex: 1, minWidth: 0 }}>
@@ -90,19 +77,18 @@ export function HostMenu() {
                 <Kbd name="hostMenu" />
               </header>
 
-              <div className="host-menu-actions">
-                <Button size="sm" variant={host.inputPaused ? 'primary' : 'default'} icon={<Hand size={15} />} onClick={() => void api().host.setInputPaused(!host.inputPaused)}>
-                  {host.inputPaused ? t('host.resumeInput') : t('host.pauseInput')}
-                  <Kbd name="hostPause" />
-                </Button>
-                <Button size="sm" icon={<Send size={15} />} onClick={() => void invite()}>
-                  {t('host.invite')}
-                </Button>
+              <div className="overlay-scroll">
+                <div className="host-menu-actions">
+                  <Button variant={host.inputPaused ? 'primary' : 'default'} icon={<Hand size={17} />} onClick={() => void api().host.setInputPaused(!host.inputPaused)}>
+                    {host.inputPaused ? t('host.resumeInput') : t('host.pauseInput')}
+                    <Kbd name="hostPause" />
+                  </Button>
+                  <Button icon={<Send size={17} />} onClick={() => void invite()}>
+                    {t('host.invite')}
+                  </Button>
               </div>
 
-              <AnimatePresence initial={false}>
-                {host.requests.length > 0 && (
-                  <motion.section key="req" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} style={{ overflow: 'hidden' }}>
+              <Collapse open={host.requests.length > 0}>
                     <div className="section-title">
                       {t('host.requests')}
                       <span className="faint hotkey-hint">
@@ -121,9 +107,7 @@ export function HostMenu() {
                         ))}
                       </AnimatePresence>
                     </div>
-                  </motion.section>
-                )}
-              </AnimatePresence>
+              </Collapse>
 
               <div className="section-title" style={{ marginTop: 14 }}>
                 {t('host.players')}
@@ -141,17 +125,17 @@ export function HostMenu() {
                   </AnimatePresence>
                 </div>
               )}
+              </div>
 
               <footer className="overlay-actions single">
-                <Button variant="primary" icon={<Gamepad size={16} />} onClick={() => void api().host.closeMenu()} autoFocus>
+                <Button variant="primary" size="lg" icon={<Gamepad size={18} />} onClick={() => void api().host.closeMenu()} autoFocus>
                   {t('overlay.back')}
                 </Button>
+                <div className="overlay-tip">{t('hostMenu.tip', { key: showKey(keys.hostMenu) || '—' })}</div>
               </footer>
-              <div className="overlay-tip">{t('hostMenu.tip', { key: showKey(keys.hostMenu) || '—' })}</div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+            </div>
+          </div>
+      )}
     </MotionConfig>
   )
 }
@@ -190,7 +174,7 @@ export function HostNotify() {
       <div className="host-notify" ref={box}>
         <AnimatePresence initial={false}>
           {shownRequests.map((r) => (
-            <motion.div key={r.id} className="notify-card" layout="position" initial={{ opacity: 0, x: 40 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 40 }} transition={softSpring}>
+            <motion.div key={r.id} className="notify-card" layout="position" {...listItem}>
               <Avatar name={r.nickname} size={36} />
               <div className="notify-text">
                 <div className="notify-name">{r.nickname}</div>
@@ -207,10 +191,10 @@ export function HostNotify() {
                 )}
               </div>
               <div className="notify-buttons">
-                <button className="btn btn-ghost icon-btn" title={t('host.deny')} aria-label={t('host.deny')} onClick={() => void api().host.respond(r.id, 'deny')}>
+                <button className="btn btn-danger icon-btn" title={t('host.deny')} aria-label={t('host.deny')} onClick={() => void api().host.respond(r.id, 'deny')}>
                   <X size={16} />
                 </button>
-                <button className="btn btn-ghost icon-btn" title={t('host.spectateHint')} aria-label={t('host.spectate')} onClick={() => void api().host.respond(r.id, 'spectate')}>
+                <button className="btn icon-btn" title={t('host.spectateHint')} aria-label={t('host.spectate')} onClick={() => void api().host.respond(r.id, 'spectate')}>
                   <Tv size={16} />
                 </button>
                 <button className="btn btn-success icon-btn" title={t('host.allow')} aria-label={t('host.allow')} onClick={() => void api().host.respond(r.id, 'allow')}>
@@ -220,7 +204,7 @@ export function HostNotify() {
             </motion.div>
           ))}
           {shownAsking.map((p) => (
-            <motion.div key={`in-${p.deviceId}`} className="notify-card" layout="position" initial={{ opacity: 0, x: 40 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 40 }} transition={softSpring}>
+            <motion.div key={`in-${p.deviceId}`} className="notify-card" layout="position" {...listItem}>
               <Avatar name={p.nickname} size={36} />
               <div className="notify-text">
                 <div className="notify-name">{p.nickname}</div>
@@ -237,7 +221,7 @@ export function HostNotify() {
                 )}
               </div>
               <div className="notify-buttons">
-                <button className="btn btn-ghost icon-btn" title={t('host.deny')} aria-label={t('host.deny')} onClick={() => void api().host.respondInput(p.deviceId, false)}>
+                <button className="btn btn-danger icon-btn" title={t('host.deny')} aria-label={t('host.deny')} onClick={() => void api().host.respondInput(p.deviceId, false)}>
                   <X size={16} />
                 </button>
                 <button className="btn btn-success icon-btn" title={t('host.give')} aria-label={t('host.give')} onClick={() => void api().host.respondInput(p.deviceId, true)}>

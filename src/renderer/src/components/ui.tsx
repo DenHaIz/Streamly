@@ -1,51 +1,44 @@
-import { AnimatePresence, motion, type HTMLMotionProps } from 'framer-motion'
+import { AnimatePresence, motion } from 'framer-motion'
 import { CircleHelp } from 'lucide-react'
-import { createContext, useContext, useEffect, useId, useRef, useState, type FocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import {
+  Activity,
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ButtonHTMLAttributes,
+  type FocusEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+  type CSSProperties
+} from 'react'
 import { createPortal } from 'react-dom'
 
 /** Заголовок строки настроек: переключатели и списки внутри берут его как подпись для экранного диктора. */
 const RowLabel = createContext<string | undefined>(undefined)
 
-export const spring = { type: 'spring', stiffness: 520, damping: 34, mass: 0.8 } as const
-export const softSpring = { type: 'spring', stiffness: 260, damping: 28 } as const
+/** Единые скорости: появление и сдвиг карточек в списках, раскрытие блоков. Без пружинного «перелёта». */
+export const EASE = [0.22, 1, 0.36, 1] as const
+export const move = { duration: 0.24, ease: EASE } as const
 
-type ButtonProps = HTMLMotionProps<'button'> & {
-  variant?: 'default' | 'primary' | 'ghost' | 'danger' | 'success'
+type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
+  variant?: 'default' | 'primary' | 'ghost' | 'danger' | 'danger-solid' | 'success'
   size?: 'sm' | 'md' | 'lg'
   icon?: ReactNode
   loading?: boolean
 }
 
-export function Button({ variant = 'default', size = 'md', icon, loading, children, className = '', disabled, ...rest }: ButtonProps) {
+/** Наведение и нажатие — на CSS (theme.css, .btn): без JavaScript на каждом кадре. */
+export function Button({ variant = 'default', size = 'md', icon, loading, children, className = '', disabled, type = 'button', ...rest }: ButtonProps) {
   const cls = ['btn', variant !== 'default' && `btn-${variant}`, size !== 'md' && `btn-${size}`, className].filter(Boolean).join(' ')
   return (
-    <motion.button
-      className={cls}
-      whileHover={disabled ? undefined : { y: -1 }}
-      whileTap={disabled ? undefined : { scale: 0.96 }}
-      transition={spring}
-      disabled={disabled || loading}
-      {...rest}
-    >
+    <button type={type} className={cls} disabled={disabled || loading} {...rest}>
       {loading ? <span className="spinner" style={{ width: 16, height: 16 }} /> : icon}
-      {children as ReactNode}
-    </motion.button>
-  )
-}
-
-export function IconButton({ label, children, ...rest }: HTMLMotionProps<'button'> & { label: string }) {
-  return (
-    <motion.button
-      className="btn btn-ghost icon-btn no-drag"
-      aria-label={label}
-      title={label}
-      whileHover={{ scale: 1.06 }}
-      whileTap={{ scale: 0.9 }}
-      transition={spring}
-      {...rest}
-    >
-      {children as ReactNode}
-    </motion.button>
+      {children}
+    </button>
   )
 }
 
@@ -61,7 +54,7 @@ export function Switch({ checked, onChange, disabled, label }: { checked: boolea
       className={`switch ${checked ? 'on' : ''}`}
       onClick={() => onChange(!checked)}
     >
-      <motion.span className="switch-knob" initial={false} animate={{ x: checked ? 18 : 0 }} transition={spring} />
+      <span className="switch-knob" />
     </button>
   )
 }
@@ -151,28 +144,18 @@ export function useTip(content?: ReactNode): {
       onBlur: hide,
       'aria-describedby': pos ? id : undefined
     },
-    node: createPortal(
-      <AnimatePresence>
-        {pos && (
-          // Внешний блок ставит подсказку над элементом (или под ним), внутренний — только анимирует:
-          // анимация framer-motion переписывает transform и сбила бы сдвиг.
-          <div key="tip" className={`tooltip-pos ${pos.below ? 'below' : ''}`} style={{ left: pos.x, top: pos.y }}>
-            <motion.div
-              id={id}
-              role="tooltip"
-              className="tooltip"
-              initial={{ opacity: 0, y: pos.below ? -4 : 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.14 }}
-            >
+    // Портал — только пока подсказка видна: на вкладке их десятки, и пустые заметно замедляли её открытие.
+    // Внешний блок ставит подсказку над элементом (или под ним), внутренний — анимируется.
+    node: pos
+      ? createPortal(
+          <div className={`tooltip-pos ${pos.below ? 'below' : ''}`} style={{ left: pos.x, top: pos.y }}>
+            <div id={id} role="tooltip" className="tooltip">
               {content}
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>,
-      document.body
-    )
+            </div>
+          </div>,
+          document.body
+        )
+      : null
   }
 }
 
@@ -193,14 +176,12 @@ function SegButton<T extends string>({
   o,
   active,
   disabled,
-  layoutId,
   onSelect,
   onKeyDown
 }: {
   o: SegOption<T>
   active: boolean
   disabled?: boolean
-  layoutId: string
   onSelect: () => void
   onKeyDown: (e: ReactKeyboardEvent<HTMLButtonElement>) => void
 }) {
@@ -217,7 +198,6 @@ function SegButton<T extends string>({
       onKeyDown={onKeyDown}
       {...tip.props}
     >
-      {active && <motion.span layoutId={layoutId} className="seg-pill" transition={spring} />}
       {o.label}
       {tip.node}
     </button>
@@ -235,7 +215,6 @@ export function Segmented<T extends string>({
   onChange: (v: T) => void
   disabled?: boolean
 }) {
-  const id = useId()
   const rowLabel = useContext(RowLabel)
   return (
     <div className={`segmented ${disabled ? 'disabled' : ''}`} role="radiogroup" aria-label={rowLabel} aria-disabled={disabled || undefined}>
@@ -245,7 +224,6 @@ export function Segmented<T extends string>({
           o={o}
           active={o.value === value}
           disabled={disabled}
-          layoutId={`seg-${id}`}
           onSelect={() => onChange(o.value)}
           onKeyDown={(e) => {
             // Стрелки — как у обычной группы переключателей.
@@ -260,6 +238,8 @@ export function Segmented<T extends string>({
           }}
         />
       ))}
+      {/* Подложка выбранного пункта: место берёт из CSS (anchor), поэтому не отстаёт от него при сдвиге страницы. */}
+      {options.some((o) => o.value === value) && <span className="seg-pill" aria-hidden />}
     </div>
   )
 }
@@ -295,24 +275,95 @@ export function Select<T extends string | number>({
 
 /**
  * Плавно раскрывающийся блок: высота анимируется с обрезкой содержимого, чтобы соседние строки
- * не наезжали друг на друга. Свёрнутый блок не попадает в порядок Tab.
+ * не наезжали друг на друга. Отступы и рамки — у содержимого, а не у самого блока: иначе в конце закрытия
+ * оставшиеся отступы пропадали бы рывком. Раскрытый блок не обрезает тени и обводку фокуса.
  */
 export function Collapse({ open, children, className }: { open: boolean; children: ReactNode; className?: string }) {
   return (
     <AnimatePresence initial={false}>
       {open && (
-        <motion.div
-          className={`collapse ${className ?? ''}`}
-          initial={{ height: 0, opacity: 0 }}
-          animate={{ height: 'auto', opacity: 1 }}
-          exit={{ height: 0, opacity: 0 }}
-          transition={{ height: { type: 'spring', stiffness: 320, damping: 34 }, opacity: { duration: 0.18 } }}
-          style={{ overflow: 'hidden' }}
-        >
+        <CollapseItem key="c" className={className}>
           {children}
-        </motion.div>
+        </CollapseItem>
       )}
     </AnimatePresence>
+  )
+}
+
+/** То же для элемента списка внутри <AnimatePresence>. */
+export function CollapseItem({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <motion.div
+      className={`collapse ${className ?? ''}`}
+      initial={{ height: 0, opacity: 0, overflow: 'hidden' }}
+      animate={{ height: 'auto', opacity: 1, transitionEnd: { overflow: 'visible' } }}
+      exit={{ height: 0, opacity: 0, overflow: 'hidden' }}
+      transition={move}
+    >
+      {children}
+    </motion.div>
+  )
+}
+
+/** Сколько прошлое содержимое уходит (см. .view-out и .page-out в theme.css). */
+const LEAVE_MS = 120
+
+/**
+ * Прошлый ключ, пока его содержимое уходит, и была ли уже смена (при первом показе ничего не анимируется).
+ * Прошлое и новое на экране одновременно: одно тает, другое проступает. Поэтому нет ни пустого кадра, ни скачка.
+ */
+export function useLeaving<K extends string>(k: K): { from: K | null; moved: boolean } {
+  const [s, setS] = useState<{ k: K; from: K | null; moved: boolean }>({ k, from: null, moved: false })
+  if (s.k !== k) setS({ k, from: s.k, moved: true })
+  useEffect(() => {
+    if (!s.from) return
+    const id = window.setTimeout(() => setS((x) => ({ ...x, from: null })), LEAVE_MS)
+    return () => window.clearTimeout(id)
+  }, [s.k, s.from])
+  return s
+}
+
+/** Смена содержимого на том же месте (этап подключения, состояние хоста). */
+export function Swap({ k, children }: { k: string; children: ReactNode }) {
+  const { from, moved } = useLeaving(k)
+  // Уходящее показывает то, что было на экране последним.
+  const nodes = useRef<Record<string, ReactNode>>({})
+  nodes.current[k] = children
+  return (
+    <div className="panes" data-moving={from ? '' : undefined}>
+      {from && from !== k && (
+        <div key={from} className="view-out" inert aria-hidden>
+          {nodes.current[from]}
+        </div>
+      )}
+      <div key={k} className={moved ? 'view-in' : undefined}>
+        {children}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * Вкладки: все собраны заранее (невидимые — в свободное время, <Activity>), поэтому открываются без задержки
+ * и помнят своё состояние. Новая едет с той стороны, где её кнопка в списке; offset — на сколько была прокручена прошлая.
+ */
+export function TabPanels<K extends string>({ active, tabs, offset }: { active: K; tabs: { id: K; node: ReactNode }[]; offset: number }) {
+  const { from, moved } = useLeaving(active)
+  const at = (id: K | null): number => tabs.findIndex((x) => x.id === id)
+  const dir = from && at(active) < at(from) ? -1 : 1
+  return (
+    <div className="panes" data-moving={from ? '' : undefined} style={{ '--dir': dir } as CSSProperties}>
+      {tabs.map(({ id, node }) => {
+        const leaving = id === from && id !== active
+        return (
+          <Activity key={id} mode={id === active || leaving ? 'visible' : 'hidden'}>
+            <div className={leaving ? 'view-out' : moved && id === active ? 'view-in' : undefined} style={leaving ? { top: -offset } : undefined} inert={leaving} aria-hidden={leaving || undefined}>
+              {node}
+            </div>
+          </Activity>
+        )
+      })}
+    </div>
   )
 }
 
@@ -378,7 +429,7 @@ export function Avatar({ name, size = 42 }: { name: string; size?: number }) {
         width: size,
         height: size,
         flexBasis: size,
-        fontSize: size * 0.38,
+        fontSize: Math.max(13, size * 0.38),
         background: `linear-gradient(135deg, hsl(${h} 75% 60%), hsl(${(h + 40) % 360} 70% 50%))`
       }}
     >
@@ -387,11 +438,28 @@ export function Avatar({ name, size = 42 }: { name: string; size?: number }) {
   )
 }
 
+/** Закрытое окно остаётся на экране ещё ms: идёт анимация исчезновения (CSS, [data-closing]). */
+export function usePresence(open: boolean, ms: number): boolean {
+  const [mounted, setMounted] = useState(open)
+  if (open && !mounted) setMounted(true)
+  useEffect(() => {
+    if (open || !mounted) return
+    const id = window.setTimeout(() => setMounted(false), ms)
+    return () => window.clearTimeout(id)
+  }, [open, mounted, ms])
+  return mounted
+}
+const MODAL_CLOSE_MS = 140
+
 export function Modal({ open, onClose, children }: { open: boolean; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
   const titleId = useId()
+  const mounted = usePresence(open, MODAL_CLOSE_MS)
   const closeRef = useRef(onClose)
   closeRef.current = onClose
+  // Содержимое во время закрытия — последнее открытое: оно не должно меняться на глазах.
+  const last = useRef(children)
+  if (open) last.current = children
   // Esc закрывает, фокус переходит внутрь окна и возвращается обратно после закрытия.
   useEffect(() => {
     if (!open) return
@@ -400,71 +468,53 @@ export function Modal({ open, onClose, children }: { open: boolean; onClose: () 
       if (e.key === 'Escape') return closeRef.current()
       // Tab не уходит за пределы окна на страницу под затемнением.
       if (e.key !== 'Tab' || !ref.current) return
-      const items = [...ref.current.querySelectorAll<HTMLElement>('button:not(:disabled), input, select, [tabindex]:not([tabindex="-1"])')]
-      if (!items.length) return
+      const items = [...ref.current.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])')]
+      if (!items.length) return e.preventDefault()
       const first = items[0]
       const last = items[items.length - 1]
-      if (e.shiftKey && document.activeElement === first) {
+      const cur = document.activeElement
+      if (e.shiftKey ? cur === first || cur === ref.current : cur === last) {
         e.preventDefault()
-        last.focus()
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault()
-        first.focus()
-      } else if (!ref.current.contains(document.activeElement)) {
+        ;(e.shiftKey ? last : first).focus()
+      } else if (!ref.current.contains(cur)) {
         e.preventDefault()
         first.focus()
       }
     }
     window.addEventListener('keydown', onKey)
-    requestAnimationFrame(() => {
-      const box = ref.current
-      if (!box) return
+    const box = ref.current
+    if (box) {
       // Имя окна для экранного диктора — его заголовок.
       const title = box.querySelector('h2, h3')
       if (title) {
         title.id ||= titleId
         box.setAttribute('aria-labelledby', title.id)
       }
-      box.querySelector<HTMLElement>('button:not(:disabled), input:not(:disabled), select, [tabindex]')?.focus()
-    })
+      // На само окно, а не на первую кнопку: она бывает внизу, и длинное окно открывалось уже прокрученным.
+      box.focus({ preventScroll: true })
+    }
     return () => {
       window.removeEventListener('keydown', onKey)
-      prev?.focus?.()
+      prev?.focus?.({ preventScroll: true })
     }
-  }, [open])
+  }, [open, titleId])
+  if (!mounted) return null
   // В body, а не на месте вызова: внутри анимируемой страницы или окна «Ещё настройки» (transform, overflow)
   // position: fixed считается от них, и окно обрезалось.
   return createPortal(
-    <AnimatePresence>
-      {open && (
-        <motion.div className="backdrop" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={onClose}>
-          <motion.div
-            ref={ref}
-            role="dialog"
-            aria-modal="true"
-            className="modal"
-            initial={{ opacity: 0, scale: 0.94, y: 12 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: 8 }}
-            transition={softSpring}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {children}
-          </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>,
+    <div className="backdrop" data-closing={open ? undefined : ''} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div ref={ref} role="dialog" aria-modal="true" className="modal" tabIndex={-1}>
+        {open ? children : last.current}
+      </div>
+    </div>,
     document.body
   )
 }
 
-/** Контейнер для поочерёдного появления дочерних элементов. */
-export const stagger = {
-  hidden: {},
-  show: { transition: { staggerChildren: 0.06, delayChildren: 0.04 } }
-}
-
-export const riseIn = {
-  hidden: { opacity: 0, y: 14 },
-  show: { opacity: 1, y: 0, transition: softSpring }
-}
+/** Карточка в списке (<AnimatePresence>): появляется и уходит одинаково на всех экранах. */
+export const listItem = {
+  initial: { opacity: 0, scale: 0.97 },
+  animate: { opacity: 1, scale: 1 },
+  exit: { opacity: 0, scale: 0.97, transition: { duration: 0.14 } },
+  transition: move
+} as const

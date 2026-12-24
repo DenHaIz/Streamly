@@ -47,8 +47,8 @@ export const CONFIRM_RANDOM_LOSS = 0.1
 export const UNEVEN_SPREAD_MS = 25
 
 /**
- * До какой скорости мерить: чтобы понять, хватит ли канала на потолок хоста вместе с избыточными пакетами (FEC)
- * и запасом на всплески (видео идёт пачками по кадру). Без потолка — до 100 Мбит/с.
+ * До какой скорости мерить: чтобы понять, хватит ли канала на потолок хоста с запасом: на избыточные пакеты (FEC)
+ * и на всплески (видео идёт пачками по кадру). Без потолка — до 100 Мбит/с.
  */
 export function probeTarget(capKbps: number, fecPercent: number): number {
   if (capKbps <= 0) return PROBE_MAX_KBPS
@@ -141,6 +141,15 @@ export function stepOk(r: StepResult, baseLoss: number): boolean {
   return r.loss <= Math.max(0.03, Math.min(baseLoss, 0.1) + 0.03) && r.queueMs <= QUEUE_LIMIT_MS
 }
 
+/**
+ * Случайные потери: немного и без очереди. Так теряет Wi-Fi (пачка в 25 мс — это 4–6% ступени), и замер на канале 40 Мбит/с
+ * останавливался на 8: вся игра шла в 720p. Поэтому поднимаемся дальше: у настоящего предела следующая ступень, в 1,6 раза
+ * быстрее, теряет уже треть (в замерах 2026-12-24 — 18–54%).
+ */
+export function stepRandom(r: StepResult, baseLoss: number): boolean {
+  return !stepOk(r, baseLoss) && r.received > 0 && r.loss <= CONFIRM_RANDOM_LOSS && r.queueMs <= QUEUE_LIMIT_MS
+}
+
 export interface ProbeOutcome {
   /** Оценка пропускной способности канала от хоста, кбит/с. */
   capacityKbps: number
@@ -157,6 +166,8 @@ export interface ProbeOutcome {
   confirmed?: boolean
   /** Канал неровный: доля под видео меньше (см. CLIENT_TUNING.unevenShare). */
   uneven?: boolean
+  /** На пройденных ступенях были случайные потери (stepRandom). */
+  randomLoss?: boolean
   /** Ступень с этой скоростью не прошла только по потерям (без очереди) и была повторена. */
   repeatedKbps?: number
 }
@@ -193,28 +204,44 @@ export function probeOutcome(steps: StepResult[]): ProbeOutcome | null {
   if (!steps.length || steps[0].received === 0) return null
   const baseLoss = steps[0].loss
   let lastOk: StepResult | undefined
-  for (const s of steps) {
-    if (stepOk(s, baseLoss)) {
+  let random = false
+  for (const [i, s] of steps.entries()) {
+    // Случайные потери (не на первой ступени: она сама — мерило потерь) канал не ограничивают.
+    const rnd = i > 0 && stepRandom(s, baseLoss)
+    if (rnd) random = true
+    if (rnd || stepOk(s, baseLoss)) {
       lastOk = s
       continue
     }
     const fromBad = Math.round(Math.min(s.rateKbps, s.deliveredKbps) * 0.9)
-    return { capacityKbps: Math.max(lastOk?.rateKbps ?? 0, fromBad), saturated: true, baseLossPct: Math.round(baseLoss * 1000) / 10, steps }
+    // Последняя пройденная теряла, а следующая упёрлась: предел мог быть уже на ней — считаем дошедшее.
+    // И это не случайные потери: канал ровный, просто ступень оказалась у самого предела.
+    const edge = !!lastOk && !stepOk(lastOk, baseLoss)
+    if (edge) random = steps.slice(1, i - 1).some((x) => stepRandom(x, baseLoss))
+    const held = lastOk ? (edge ? Math.round(lastOk.rateKbps * (1 - lastOk.loss)) : lastOk.rateKbps) : 0
+    return { capacityKbps: Math.max(held, fromBad), saturated: true, baseLossPct: Math.round(baseLoss * 1000) / 10, steps, ...(random ? { randomLoss: true } : {}) }
   }
-  return { capacityKbps: lastOk!.rateKbps, saturated: false, baseLossPct: Math.round(baseLoss * 1000) / 10, steps }
+  return { capacityKbps: lastOk!.rateKbps, saturated: false, baseLossPct: Math.round(baseLoss * 1000) / 10, steps, ...(random ? { randomLoss: true } : {}) }
 }
 
-/** Доля канала под видео в зависимости от приоритета: чем больше запас, тем короче очередь и ниже задержка. */
+/** Доля канала под поток в зависимости от приоритета: чем больше запас, тем короче очередь и ниже задержка. */
 export const PRIORITY_SHARE: Record<StreamPriority, number> = Object.fromEntries(STREAM_MODES.map((m) => [m, CLIENT_TUNING[m].share])) as Record<StreamPriority, number>
 export const MIN_BITRATE = 2500
 
-/** Доля канала под видео: по режиму, на неровном канале — с большим запасом. */
-export const videoShare = (priority: StreamPriority, uneven = false): number => (uneven ? CLIENT_TUNING[priority].unevenShare : PRIORITY_SHARE[priority])
+/** Доля канала под поток: по режиму, на неровном канале — с большим запасом, и не больше предела сети (NET_TUNING). */
+export const videoShare = (priority: StreamPriority, uneven = false, maxShare = 1): number =>
+  Math.min(maxShare, uneven ? CLIENT_TUNING[priority].unevenShare : PRIORITY_SHARE[priority])
 
-/** Битрейт видео по каналу: доля канала минус избыточные пакеты (FEC) и звук, кратно 500 кбит/с. */
-export function bitrateForCapacity(capacityKbps: number, fecPercent: number, priority: StreamPriority, uneven = false): number {
-  const video = (capacityKbps * videoShare(priority, uneven)) / (1 + fecPercent / 100) - 256
-  return Math.max(MIN_BITRATE, Math.floor(video / 500) * 500)
+/**
+ * Сколько займёт в сети поток с таким битрейтом. Apollo сам вычитает из него избыточные пакеты (FEC) и звук, а потом
+ * добавляет их к видео: при FEC 20% в сеть уходит 0,8 × 1,2 = 96% битрейта, при 40% — 84%.
+ */
+export const wireKbps = (bitrateKbps: number, fecPercent: number): number => bitrateKbps * (1 - (fecPercent / 100) ** 2)
+
+/** Битрейт для Moonlight, при котором весь поток займёт отведённую долю канала; кратно 500 кбит/с. */
+export function bitrateForCapacity(capacityKbps: number, fecPercent: number, priority: StreamPriority, uneven = false, maxShare = 1): number {
+  const bitrate = (capacityKbps * videoShare(priority, uneven, maxShare)) / wireKbps(1, fecPercent)
+  return Math.max(MIN_BITRATE, Math.floor(bitrate / 500) * 500)
 }
 
 export const NET_MEMORY_TTL_MS = 14 * 24 * 3600_000
@@ -245,6 +272,8 @@ export function startBitrate(probeKbps: number | undefined, mem: NetMemoryEntry 
 export class CongestionWatch {
   private samples: { at: number; rtt: number | null }[] = []
   private since = 0
+  /** С какого момента держится именно очередь (а не потери пингов). */
+  private queueSince = 0
   static readonly QUEUE_MS = 50
   static readonly LOSS = 0.25
   static readonly HOLD_MS = 8000
@@ -258,12 +287,13 @@ export class CongestionWatch {
 
   reset(): void {
     this.samples = []
-    this.since = 0
+    this.clearHold()
   }
 
   /** Не идёт игра (запуск, перезапуск): отсчёт «3 с подряд» начинается заново. */
   clearHold(): void {
     this.since = 0
+    this.queueSince = 0
   }
 
   /** Основа: 10-й процентиль задержки за минуту, мс. */
@@ -310,19 +340,46 @@ export class CongestionWatch {
   static readonly SPIKE_MS = 200
   static readonly SPIKE_COUNT = 3
 
-  /** Перегрузка держится не меньше HOLD_MS. */
-  congested(at: number): boolean {
+  /**
+   * Перегрузка держится не меньше HOLD_MS. queueHoldMs — срок короче, но только для очереди: потерянные пинги без очереди —
+   * это и короткий обрыв (3 с), после которого связь уже цела, а перезапуск отнял бы картинку ещё на 15 с.
+   */
+  congested(at: number, queueHoldMs = CongestionWatch.HOLD_MS): boolean {
     const c = this.current(at)
     // Потеряны все пинги — это не перегрузка, а пропавший путь UDP (файрвол, хост закрыл токен): судить не по чему.
     // При настоящем обрыве Moonlight сам сообщит о плохой связи или закроется, и сработает переподключение.
-    const bad = c.count >= 8 && c.loss < 1 && (c.queueMs >= CongestionWatch.QUEUE_MS || c.loss >= CongestionWatch.LOSS)
-    if (!bad) {
-      this.since = 0
-      return false
-    }
-    if (!this.since) this.since = at
-    return at - this.since >= CongestionWatch.HOLD_MS
+    const valid = c.count >= 8 && c.loss < 1
+    const queue = valid && c.queueMs >= CongestionWatch.QUEUE_MS
+    const bad = queue || (valid && c.loss >= CongestionWatch.LOSS)
+    this.queueSince = queue ? this.queueSince || at : 0
+    this.since = bad ? this.since || at : 0
+    return (bad && at - this.since >= CongestionWatch.HOLD_MS) || (queue && at - this.queueSince >= queueHoldMs)
   }
+
+  /**
+   * Связь только что вернулась после полного обрыва: подряд пропадали все ответы, а теперь идут (не меньше RETURN_COUNT).
+   * Возвращает длину обрыва в мс, если он не короче minMs; иначе undefined.
+   */
+  returned(at: number, minMs: number): number | undefined {
+    const ok = this.samples.filter((x) => x.rtt !== null)
+    // Обрыв — разрыв между соседними ответами. Потерянные отмечаются на секунду позже и перемешаны с новыми ответами.
+    for (let i = ok.length - CongestionWatch.RETURN_COUNT; i > 0 && ok[i].at > at - 3000; i--) {
+      const gap = ok[i].at - ok[i - 1].at
+      if (gap < minMs) continue
+      // Пинги в это время действительно уходили и терялись (а не ПК спал или замер на секунды).
+      const lost = this.samples.filter((x) => x.rtt === null && x.at > ok[i - 1].at).length
+      return lost >= 5 ? Math.round(gap) : undefined
+    }
+    return undefined
+  }
+
+  /** Когда пришёл последний ответ (undefined — в окне наблюдения ответов нет). */
+  lastReply(): number | undefined {
+    for (let i = this.samples.length - 1; i >= 0; i--) if (this.samples[i].rtt !== null) return this.samples[i].at
+    return undefined
+  }
+
+  static readonly RETURN_COUNT = 3
 }
 
 export interface DecoderCaps {

@@ -4,7 +4,7 @@ import { detectNetworks, hasBroadcast, isCgnatIp, linkFor, pickAddress } from '.
 import { isAllowedPeer } from '../src/main/services/net/discovery'
 import { parseNetbirdStatus, parseTailscaleStatus, peerInfo, peerTargets } from '../src/main/services/net/vendors'
 import { channelVerdict, parseWifiSignal, pingStats, unstable } from '../src/main/services/net/channel'
-import { gatewayBad, netFindings, parseGatewayPing, parseNetInfo, wifiScanPeriod } from '../src/main/services/net/netcheck'
+import { gatewayBad, gatewayPingScript, lossPeriod, netFindings, parseGatewayPing, parseNetInfo, wifiScanPeriod } from '../src/main/services/net/netcheck'
 import { CongestionWatch, VPN_PACKET } from '@shared/netprobe'
 import { normalizeNet } from '../src/main/settings'
 
@@ -59,8 +59,8 @@ describe('networks: NetBird, Tailscale, other adapters (0.7)', () => {
     })
     expect(n.links.map((l) => l.kind)).toEqual(['radmin', 'netbird', 'zerotier'])
     const host = ['26.9.9.9', '100.92.1.1', '10.147.17.9']
-    expect(pickAddress(host, n.links)).toBe('100.92.1.1') // auto: NetBird first
-    expect(pickAddress(host, n.links, 'radmin')).toBe('26.9.9.9')
+    expect(pickAddress(host, n.links)).toBe('26.9.9.9') // auto: Radmin first
+    expect(pickAddress(host, n.links, 'netbird')).toBe('100.92.1.1')
     expect(pickAddress(host, n.links, 'zerotier')).toBe('10.147.17.9')
     expect(pickAddress(['1.2.3.4'], n.links)).toBeUndefined()
   })
@@ -208,6 +208,17 @@ describe('channel check (0.7)', () => {
     expect(wifiScanPeriod(scan, 250)).toBe(30)
     const random = Array.from({ length: 480 }, (_, i) => ([20, 70, 300, 310, 460].includes(i) ? 200 : 3))
     expect(wifiScanPeriod(random, 250)).toBeUndefined()
+  })
+
+  it('rare losses to the router: once in a few seconds, invisible at 4 pings a second', () => {
+    const dense = (every: number): (number | null)[] => Array.from({ length: 400 }, (_, i) => (i % every === 5 ? null : 1))
+    expect(lossPeriod(dense(60), 20)).toBe(3)
+    // Две потери за 20 с — обычный Wi-Fi; подряд идущие — один эпизод; много — роутер ограничивает ответы.
+    expect(lossPeriod(dense(200), 20)).toBeUndefined()
+    expect(lossPeriod([...dense(1000), null, null, null, null, null], 20)).toBeUndefined()
+    expect(lossPeriod(dense(3), 20)).toBeUndefined()
+    expect(lossPeriod([], 20)).toBeUndefined()
+    expect(gatewayPingScript(400, 50, 200)).toContain('$p.Send($g.gw, 200)')
   })
 
   it('Wi-Fi signal from netsh in any language', () => {

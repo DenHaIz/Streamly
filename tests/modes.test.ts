@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { CLIENT_TUNING, clientMode, HOST_TUNING, hostEncoder, hostFec, STREAM_MODES } from '@shared/modes'
-import { bitrateForCapacity, chooseCodec } from '@shared/netprobe'
+import { bitrateForCapacity, chooseCodec, wireKbps } from '@shared/netprobe'
 import { parseHostMessage } from '@shared/protocol'
 import { normalizeSettings } from '../src/main/settings'
 import { DEFAULT_SETTINGS, type Settings } from '@shared/types'
@@ -10,10 +10,9 @@ const base = { nickname: 'A', deviceId: '00000000-0000-4000-8000-000000000000' }
 describe('stream modes (0.7)', () => {
   it('«Balanced» is exactly the 0.6 behaviour, other modes really change the stream', () => {
     expect(HOST_TUNING.balanced).toMatchObject({ fec: 20, encoder: 'latency', twoPass: 'quarter_res', capFactor: 1 })
-    expect(CLIENT_TUNING.balanced).toMatchObject({ share: 0.8, framePacing: false, av1: false, lowerAfterMs: 15_000, raiseAfterMs: 300_000 })
-    // Стабильно: больше защиты, ниже потолок, плавность и быстрое снижение.
+    expect(CLIENT_TUNING.balanced).toMatchObject({ share: 0.68, framePacing: false, av1: false, lowerAfterMs: 15_000, raiseAfterMs: 300_000 })
+    // Стабильно: вдвое больше защиты, плавность и быстрое снижение.
     expect(HOST_TUNING.stable.fec).toBeGreaterThan(HOST_TUNING.balanced.fec)
-    expect(HOST_TUNING.stable.capFactor).toBeLessThan(1)
     expect(CLIENT_TUNING.stable.lowerAfterMs).toBeLessThan(CLIENT_TUNING.balanced.lowerAfterMs)
     // Отклик: без второго прохода и без выравнивания кадров.
     expect(HOST_TUNING.latency.twoPass).toBe('disabled')
@@ -21,15 +20,18 @@ describe('stream modes (0.7)', () => {
     // Качество: P5, потолок выше, AV1.
     expect(HOST_TUNING.quality).toMatchObject({ encoder: 'quality', capFactor: 1.5 })
     expect(CLIENT_TUNING.quality.av1).toBe(true)
-    // Поток «Стабильно» вместе с защитой в сумме не тяжелее «Баланса».
-    const total = (m: (typeof STREAM_MODES)[number]): number => HOST_TUNING[m].capFactor * (1 + HOST_TUNING[m].fec / 100)
+    // Поток «Стабильно» вместе с защитой в сумме не тяжелее «Баланса» (Apollo вычитает FEC из битрейта).
+    const total = (m: (typeof STREAM_MODES)[number]): number => wireKbps(20000 * HOST_TUNING[m].capFactor, HOST_TUNING[m].fec)
+    expect(total('balanced')).toBeCloseTo(19200)
     expect(total('stable')).toBeLessThan(total('balanced'))
   })
 
   it('manual host settings override the mode, «auto» follows it', () => {
     const h = { ...DEFAULT_SETTINGS.host }
-    expect(hostFec({ ...h, mode: 'stable' })).toBe(30)
+    expect(hostFec({ ...h, mode: 'stable' })).toBe(40)
     expect(hostFec({ ...h, mode: 'stable', lossProtection: 'low' })).toBe(10)
+    // Вручную можно выбрать не меньше, чем даёт любой режим.
+    expect(hostFec({ ...h, mode: 'balanced', lossProtection: 'max' })).toBe(Math.max(...STREAM_MODES.map((m) => HOST_TUNING[m].fec)))
     expect(hostEncoder({ ...h, mode: 'quality' })).toBe('quality')
     expect(hostEncoder({ ...h, mode: 'quality', encoderPreset: 'latency' })).toBe('latency')
   })

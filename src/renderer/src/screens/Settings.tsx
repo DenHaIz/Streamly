@@ -1,4 +1,4 @@
-import { AnimatePresence, motion } from 'framer-motion'
+import { AnimatePresence } from 'framer-motion'
 import {
   Activity,
   Archive,
@@ -30,7 +30,7 @@ import {
   Cable
 } from 'lucide-react'
 import { currentPreset, PRESETS, type Preset } from '@/lib/quality'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { InputPerms } from '@shared/perms'
 import type {
@@ -52,7 +52,7 @@ import type {
   VpnKind
 } from '@shared/types'
 import { CLIENT_TUNING, clientMode, HOST_TUNING, hostEncoder, hostFec, STREAM_MODES } from '@shared/modes'
-import { autoBitrateCap } from '@shared/quality'
+import { AUTO_BITRATE_CAP_WIDE, autoBitrateCap } from '@shared/quality'
 import { useApp, type SettingsTab } from '@/store/app'
 import { api } from '@/lib/bridge'
 import { PixelLogo } from '@/components/PixelLogo'
@@ -62,7 +62,7 @@ import { HotkeysCard, showKey } from '@/components/Hotkeys'
 import { PadsCard } from '@/components/Pads'
 import { ChannelCheckModal } from '@/components/ChannelCheck'
 import { useVolume } from '@/components/StreamControls'
-import { Avatar, Button, Collapse, Row, Segmented, Select, Slider, softSpring, spring, Switch, useTip } from '@/components/ui'
+import { Avatar, Button, Collapse, CollapseItem, Row, Segmented, Select, Slider, Switch, TabPanels, useTip } from '@/components/ui'
 
 type Tab = SettingsTab
 
@@ -74,6 +74,14 @@ const TABS: { id: Tab; icon: ReactNode }[] = [
   { id: 'about', icon: <Info size={16} /> }
 ]
 
+const PANELS: { id: Tab; node: ReactNode }[] = [
+  { id: 'general', node: <General /> },
+  { id: 'stream', node: <StreamTab /> },
+  { id: 'host', node: <HostTab /> },
+  { id: 'net', node: <NetTab /> },
+  { id: 'about', node: <About /> }
+]
+
 export function SettingsScreen() {
   const { t } = useTranslation()
   const tab = useApp((x) => x.settingsTab)
@@ -81,6 +89,14 @@ export function SettingsScreen() {
   const advanced = useApp((x) => x.settings!.showAdvanced)
   const update = useApp((x) => x.updateSettings)
   const advTip = useTip(t('settings.showAdvancedHint'))
+  // Новая вкладка — всегда с начала (до отрисовки); прошлая уходит с того места, до которого её прокрутили.
+  const panel = useRef<HTMLDivElement>(null)
+  const [offset, setOffset] = useState(0)
+  const select = (id: Tab): void => {
+    setOffset(panel.current?.closest('.page')?.scrollTop ?? 0)
+    setTab(id)
+  }
+  useLayoutEffect(() => void panel.current?.closest('.page')?.scrollTo(0, 0), [tab])
   return (
     <div className="page-inner">
       <div className="page-header">
@@ -97,19 +113,12 @@ export function SettingsScreen() {
       <div className="settings-layout">
         <nav className="tabs" role="tablist" aria-orientation="vertical">
           {TABS.map((x) => (
-            <TabButton key={x.id} id={x.id} icon={x.icon} active={tab === x.id} onSelect={setTab} />
+            <TabButton key={x.id} id={x.id} icon={x.icon} active={tab === x.id} onSelect={select} />
           ))}
+          <span className="tab-pill" aria-hidden />
         </nav>
-        <div className="tab-body" id="settings-panel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
-          <AnimatePresence mode="wait">
-            <motion.div key={tab} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}>
-              {tab === 'general' && <General />}
-              {tab === 'stream' && <StreamTab />}
-              {tab === 'host' && <HostTab />}
-              {tab === 'net' && <NetTab />}
-              {tab === 'about' && <About />}
-            </motion.div>
-          </AnimatePresence>
+        <div className="tab-body" id="settings-panel" role="tabpanel" aria-labelledby={`tab-${tab}`} ref={panel}>
+          <TabPanels active={tab} tabs={PANELS} offset={offset} />
         </div>
       </div>
     </div>
@@ -127,19 +136,25 @@ function TabButton({ id, icon, active, onSelect }: { id: Tab; icon: ReactNode; a
       aria-controls="settings-panel"
       tabIndex={active ? 0 : -1}
       className={`tab ${active ? 'active' : ''}`}
-      onClick={() => onSelect(id)}
+      // По нажатию, а не по отпусканию кнопки мыши: отклик на 0,1 с раньше. Клик остаётся для клавиатуры и экранного диктора.
+      onPointerDown={(e) => {
+        if (e.button === 0 && !active) onSelect(id)
+      }}
+      onClick={() => {
+        if (!active) onSelect(id)
+      }}
       onKeyDown={(e) => {
         const dir = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0
-        if (!dir) return
+        const edge = e.key === 'Home' ? 0 : e.key === 'End' ? TABS.length - 1 : -1
+        if (!dir && edge < 0) return
         e.preventDefault()
         const i = TABS.findIndex((y) => y.id === id)
-        const next = TABS[(i + dir + TABS.length) % TABS.length].id
+        const next = TABS[edge < 0 ? (i + dir + TABS.length) % TABS.length : edge].id
         onSelect(next)
         document.getElementById(`tab-${next}`)?.focus()
       }}
       {...tip.props}
     >
-      {active && <motion.span layoutId="tab-pill" className="tab-pill" transition={spring} />}
       {icon}
       {t(`settings.tabs.${id}`)}
       {tip.node}
@@ -462,13 +477,13 @@ function HostQualityList() {
           {entries.map(([addr, q]) => {
             const p = currentPreset(q)
             return (
-              <motion.div key={addr} initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} transition={softSpring} style={{ overflow: 'hidden' }}>
+              <CollapseItem key={addr}>
                 <Row title={recent.find((h) => h.address === addr)?.name ?? addr} hint={`${addr} · ${t(`settings.presets.${p}`)}`}>
                   <Button size="sm" variant="ghost" onClick={() => void update({ hostQuality: { [addr]: null } } as never)}>
                     {t('settings.resetHostQuality')}
                   </Button>
                 </Row>
-              </motion.div>
+              </CollapseItem>
             )
           })}
         </AnimatePresence>
@@ -481,18 +496,25 @@ function HostQualityList() {
 
 const ENC_LABEL: Record<Exclude<EncoderPreset, 'auto' | 'custom'>, string> = { latency: 'NVENC P1', balanced: 'NVENC P3', quality: 'NVENC P5 + AQ' }
 
+/** Потолок «Авто» одному игроку, Мбит/с: обычный и для ровного прямого канала NetBird/Tailscale («20–40»). */
+function autoCapText(mode: keyof typeof HOST_TUNING): string {
+  const f = HOST_TUNING[mode].capFactor / 1000
+  const base = Math.round(autoBitrateCap(1) * f)
+  return mode === 'stable' ? String(base) : `${base}–${Math.round(AUTO_BITRATE_CAP_WIDE * f)}`
+}
+
 /** Что сейчас действует у хоста: защита, потолок, кодирование (с пометкой «вручную»). */
 function useHostSummary(h: HostSettings): string {
   const { t } = useTranslation()
   const manual = (v: string, on: boolean): string => (on ? `${v} (${t('settings.manual')})` : v)
   const enc = hostEncoder(h)
-  const encText = manual(enc === 'custom' ? t('settings.encoderPresets.custom') : ENC_LABEL[enc], h.encoderPreset !== 'auto')
+  const encText = enc === 'custom' ? t('settings.manual') : manual(ENC_LABEL[enc], h.encoderPreset !== 'auto')
   const fec = manual(String(hostFec(h)), h.lossProtection !== 'auto')
   const cap =
     h.maxBitrateKbps === 0
       ? t('settings.capUnlimited')
       : h.maxBitrateKbps === -1
-        ? t('settings.capPerPlayer', { value: Math.round((autoBitrateCap(1) * HOST_TUNING[h.mode].capFactor) / 1000) })
+        ? t('settings.capPerPlayer', { value: autoCapText(h.mode) })
         : manual(t('settings.capPerPlayer', { value: h.maxBitrateKbps / 1000 }), true)
   return t('settings.hostNow', { fec, cap, enc: encText })
 }
@@ -532,7 +554,7 @@ function HostTab() {
   const fmt = new Intl.DateTimeFormat(i18n.language, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
   const modeMeta = (m: StreamPriority): string => {
     const x = HOST_TUNING[m]
-    return t('settings.hostMeta', { fec: x.fec, cap: Math.round((autoBitrateCap(1) * x.capFactor) / 1000), enc: ENC_LABEL[x.encoder] })
+    return t('settings.hostMeta', { fec: x.fec, cap: autoCapText(m), enc: ENC_LABEL[x.encoder] })
   }
 
   return (
@@ -563,11 +585,11 @@ function HostTab() {
                 ['gamepad', <Gamepad2 size={16} key="g" />]
               ] as const
             ).map(([key, icon]) => (
-              <motion.button key={key} className={`perm ${h.defaultPerms[key] ? 'on' : ''}`} aria-pressed={h.defaultPerms[key]} onClick={() => setDefault(key, !h.defaultPerms[key])} whileTap={{ scale: 0.92 }}>
+              <button key={key} className={`perm ${h.defaultPerms[key] ? 'on' : ''}`} aria-pressed={h.defaultPerms[key]} onClick={() => setDefault(key, !h.defaultPerms[key])}>
                 <span className="perm-icon">{icon}</span>
                 {t(`host.${key}`)}
-                <motion.span className="perm-led" animate={{ opacity: h.defaultPerms[key] ? 1 : 0.25 }} />
-              </motion.button>
+                <span className="perm-led" />
+              </button>
             ))}
           </div>
         </Row>
@@ -588,7 +610,7 @@ function HostTab() {
         </Row>
       </Card>
 
-      <Card title={t('settings.display')} icon={<Monitor size={14} />}>
+      <Card title={t('settings.displayCard')} icon={<Monitor size={14} />}>
         <Row title={t('settings.display')} tip={t('settings.displayTip')} hint={displays.length ? undefined : t('settings.displayHintEmpty')}>
           <Select<string> value={h.display} onChange={(v) => void update({ host: { display: v } })} options={displayOptions} />
         </Row>
@@ -600,7 +622,7 @@ function HostTab() {
         </Collapse>
       </Card>
 
-      <Card title={t('settings.volume')} icon={<Volume2 size={14} />}>
+      <Card title={t('settings.soundCard')} icon={<Volume2 size={14} />}>
         <Row title={t('settings.keepHostAudio')} tip={t('settings.keepHostAudioTip')}>
           <Switch checked={h.keepHostAudio} onChange={(v) => void update({ host: { keepHostAudio: v } })} />
         </Row>
@@ -617,7 +639,9 @@ function HostTab() {
             options={(['auto', 'latency', 'balanced', 'quality', 'custom'] as const).map((v) => ({ value: v, label: t(`settings.encoderPresets.${v}`), tip: t(`settings.encoderTips.${v}`) }))}
           />
         </Row>
-        <AnimatePresence initial={false}>{h.encoderPreset === 'custom' && <EncoderCustomPanel key="enc" />}</AnimatePresence>
+        <Collapse open={h.encoderPreset === 'custom'}>
+          <EncoderCustomPanel />
+        </Collapse>
         <Row title={t('settings.maxBitrate')} tip={t('settings.maxBitrateTip')}>
           <Select<number>
             value={h.maxBitrateKbps}
@@ -633,7 +657,7 @@ function HostTab() {
           <Segmented<LossProtection>
             value={h.lossProtection}
             onChange={(v) => void update({ host: { lossProtection: v } })}
-            options={(['auto', 'low', 'normal', 'high'] as const).map((v) => ({ value: v, label: t(`settings.loss.${v}`) }))}
+            options={(['auto', 'low', 'normal', 'high', 'max'] as const).map((v) => ({ value: v, label: t(`settings.loss.${v}`) }))}
           />
         </Row>
       </AdvancedCard>
@@ -650,7 +674,7 @@ function HostTab() {
         {trusted && trusted.length === 0 && <p className="card-text">{t('settings.trustedEmpty')}</p>}
         <AnimatePresence initial={false}>
           {trusted?.map((f) => (
-            <motion.div key={f.deviceId} initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} transition={softSpring} style={{ overflow: 'hidden' }}>
+            <CollapseItem key={f.deviceId}>
               <div className="row">
                 <Avatar name={f.nickname} size={34} />
                 <div className="row-text">
@@ -661,7 +685,7 @@ function HostTab() {
                   {t('settings.remove')}
                 </Button>
               </div>
-            </motion.div>
+            </CollapseItem>
           ))}
         </AnimatePresence>
       </Card>
@@ -672,7 +696,7 @@ function HostTab() {
 /* ---------------------------------- Сеть ---------------------------------- */
 
 /** Порядок в списке: тот же, что и в выборе по умолчанию. */
-const NET_ROWS: KnownNet[] = ['netbird', 'radmin', 'tailscale', 'zerotier']
+const NET_ROWS: KnownNet[] = ['radmin', 'netbird', 'tailscale', 'zerotier']
 
 function netStatusText(n: NetStatus, kind: KnownNet, disabled: boolean, t: (k: string, o?: Record<string, unknown>) => string): { text: string; tone: string } {
   const s = n[kind]
@@ -739,7 +763,7 @@ function NetTab() {
           <Select<'auto' | VpnKind>
             value={ns.prefer}
             onChange={(v) => void update({ net: { prefer: v } })}
-            options={[{ value: 'auto' as const, label: t('settings.preferAuto') }, ...(['netbird', 'radmin', 'tailscale', 'zerotier', 'other'] as const).map((k) => ({ value: k, label: t(`settings.netNames.${k}`) }))]}
+            options={[{ value: 'auto' as const, label: t('settings.preferAuto') }, ...(['radmin', 'netbird', 'tailscale', 'zerotier', 'other'] as const).map((k) => ({ value: k, label: t(`settings.netNames.${k}`) }))]}
           />
         </Row>
         <button className="disclosure" aria-expanded={help} onClick={() => setHelp(!help)}>
@@ -747,7 +771,7 @@ function NetTab() {
           {t('settings.netbirdHelp')}
         </button>
         <Collapse open={help}>
-          <ol className="steps">
+          <ol className="how-to">
             {steps.map((s) => (
               <li key={s}>{s}</li>
             ))}
@@ -778,7 +802,7 @@ function NetTab() {
       <ChannelCheckModal open={check} address={target || undefined} onClose={() => setCheck(false)} />
 
       <AdvancedCard title={t('settings.advAdapters')}>
-        <Row title={t('settings.advAdapters')} tip={t('settings.adaptersTip')} hint={candidates.length ? undefined : t('settings.adaptersEmpty')}>
+        <Row title={t('settings.adaptersFound')} tip={t('settings.adaptersTip')} hint={candidates.length ? undefined : t('settings.adaptersEmpty')}>
           <Button size="sm" variant="ghost" icon={<RefreshCw size={15} className={scanning ? 'spin' : undefined} />} disabled={scanning} onClick={() => void rescan()}>
             {t('settings.adaptersScan')}
           </Button>

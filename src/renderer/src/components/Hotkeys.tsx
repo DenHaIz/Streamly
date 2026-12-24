@@ -1,4 +1,3 @@
-import { AnimatePresence, motion } from 'framer-motion'
 import { Keyboard, RotateCcw } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -32,6 +31,8 @@ function HotkeyInput({ name, value, onChange }: { name: HotkeyName; value: strin
     void api().suspendHotkeys(true)
     return () => void api().suspendHotkeys(false)
   }, [recording])
+  // Ушли на другую вкладку настроек (она остаётся собранной) — запись отменяется, а не продолжается при возвращении.
+  useEffect(() => () => setRecording(false), [])
 
   useEffect(() => {
     if (!recording) return
@@ -86,13 +87,11 @@ function HotkeyInput({ name, value, onChange }: { name: HotkeyName; value: strin
         <Keyboard size={14} />
         {recording ? t('hotkeys.press') : value ? showKey(value) : t('hotkeys.off')}
       </button>
-      <AnimatePresence initial={false}>
-        {error && (
-          <motion.div className="hotkey-error" role="status" aria-live="polite" initial={{ opacity: 0, y: -3 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
-            {error}
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {error && (
+        <div className="hotkey-error" role="status" aria-live="polite">
+          {error}
+        </div>
+      )}
     </div>
   )
 }

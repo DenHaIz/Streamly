@@ -45,3 +45,11 @@ export function autoBitrateCap(players: number): number {
 }
 
 export const AUTO_BITRATE_CAP_MAX = 20000
+
+/**
+ * «Авто» через NetBird или Tailscale напрямую. 20 Мбит/с подобраны под Radmin: он ведёт поток по TCP
+ * и на 40 теряет 36% кадров, на 60 — 90%, а Tailscale в той же паре ПК — 2% и 0,8% (замер 2026-12-24).
+ * Игрок берёт этот потолок, только если замер подтвердил ровный канал (client/controller.ts, widen).
+ * «Стабильно» остаётся на 20: там важнее запас.
+ */
+export const AUTO_BITRATE_CAP_WIDE = 40000

@@ -15,11 +15,14 @@
   "radmin": {
     "helpTitle": "A shared network is required",
     "helpText": "Streamly connects friends through a free virtual network: Radmin VPN, NetBird, Tailscale or ZeroTier. Everyone must be in the same network.",
-    "step1": "Install Radmin VPN and start it",
-    "step2": "Host: Network → Create Network, pick a name and a password",
-    "step3": "Friends: Network → Join Network with the same name and password",
     "download": "Download Radmin VPN",
-    "recheck": "Check again"
+    "recheck": "Check again",
+    "best": "best choice",
+    "installed": "installed",
+    "get": "Download",
+    "onlineTitle": "Network connected",
+    "onlineText": "Your friends must be in the same network. If someone uses another one, here is how to join any of them.",
+    "text": "The simplest one: install and start it. Host: Network → Create Network, a name and a password. Friends: Network → Join Network with the same name and password."
   },
   "onboarding": {
     "welcome": "Welcome to Streamly",
@@ -41,9 +44,11 @@
     "open": "Open",
     "connectingTo": "Connecting to {{name}}…",
     "howTitle": "How to start",
-    "how1": "Everyone joins one network: NetBird, Radmin VPN, Tailscale or ZeroTier",
+    "how1": "Everyone joins one network: Radmin VPN, NetBird, Tailscale or ZeroTier",
     "how2": "One person presses \"I'm the host\"",
-    "how3": "Everyone else presses \"Connect\""
+    "how3": "Everyone else presses \"Connect\"",
+    "hostCta": "Start hosting",
+    "connectCta": "Find a friend"
   },
   "host": {
     "title": "Host",
@@ -164,7 +169,7 @@
     "searching": "Looking for hosts on your networks…",
     "found": "Hosts found",
     "nothing": "No hosts yet",
-    "nothingHint": "Make sure your friend pressed “I'm the host” and you share a network with them (NetBird, Radmin, Tailscale or ZeroTier). Or enter their address manually.",
+    "nothingHint": "Make sure your friend pressed “I'm the host” and you share a network with them (Radmin, NetBird, Tailscale or ZeroTier). Or enter their address manually.",
     "refresh": "Refresh",
     "manual": "Host address",
     "manualPlaceholder": "26.0.0.0",
@@ -309,6 +314,7 @@
     "loss": {
       "normal": "20%",
       "high": "30%",
+      "max": "40%",
       "auto": "By mode",
       "low": "10%"
     },
@@ -459,7 +465,7 @@
     "hostMode": "Stream mode",
     "hostModeTip": "What matters most to your players. Changes loss protection, encoding and bitrate on your side, and channel headroom and pacing for players on “Same as host”",
     "hostModeDesc": {
-      "stable": "Fewer stutters on a bumpy network: more loss protection and lower bitrate",
+      "stable": "Fewer stutters on a bumpy network: twice the loss protection, slightly softer picture",
       "balanced": "The proven settings of previous versions: fits most",
       "latency": "Lowest latency: single-pass encoding and smaller frames. For shooters and fighting games",
       "quality": "Best picture: slower encoding, bitrate ×1.5. Needs fast internet for you and your players"
@@ -490,8 +496,8 @@
       "quality": "NVENC P5 with adaptive quantization: +1–3 ms per frame",
       "custom": "Your own parameters for each GPU"
     },
-    "maxBitrateTip": "Limits host upload per player. “Auto” splits the channel between players. Applies to players who connect after the change",
-    "lossProtectionTip": "Redundant packets: losing some packets doesn’t turn into a stutter. More protection — more traffic",
+    "maxBitrateTip": "Limits host upload per player. “Auto” splits the channel between players and gives more to a single player on a steady direct channel: up to 40 Mbit/s over NetBird and Tailscale, up to 30 over Radmin when the player is on a cable. Applies to players who connect after the change",
+    "lossProtectionTip": "Redundant packets: losing some packets doesn’t turn into a stutter. More protection — slightly softer picture, traffic stays the same",
     "selfCheckTip": "Apollo, ports, firewall, drivers — everything friends need to connect",
     "networks": "Networks for play",
     "netStatus": {
@@ -515,7 +521,7 @@
     },
     "netUse": "Use {{name}}",
     "prefer": "Prefer",
-    "preferTip": "When the host is reachable through several networks. “Auto”: NetBird, Radmin, Tailscale, ZeroTier",
+    "preferTip": "When the host is reachable through several networks. “Auto” picks the fastest right now. At a similar delay — Radmin",
     "preferAuto": "Auto",
     "netbirdHelp": "How to play over NetBird",
     "netbirdSteps": [
@@ -534,10 +540,13 @@
     "adaptersEmpty": "No other virtual adapters found",
     "adaptersScan": "Refresh",
     "advPackets": "Packets",
-    "packetSizeTip": "“Auto”: 1024 bytes for Radmin, NetBird and Tailscale, 1280 for ZeroTier. Lower it if the picture breaks up"
+    "packetSizeTip": "“Auto”: 1024 bytes for Radmin, NetBird and Tailscale, 1280 for ZeroTier. Lower it if the picture breaks up",
+    "adaptersFound": "Adapters found",
+    "displayCard": "Screen",
+    "soundCard": "Sound"
   },
   "errorHints": {
-    "no_radmin": "Start your shared network app (NetBird, Radmin VPN, Tailscale or ZeroTier) and join the network with your friends. The indicator at the top should turn green.",
+    "no_radmin": "Start your shared network app (Radmin VPN, NetBird, Tailscale or ZeroTier) and join the network with your friends. The indicator at the top should turn green.",
     "apollo_install_failed": "The Apollo installer failed. Check that your antivirus is not blocking it and press Retry.",
     "apollo_unreachable": "The Apollo service is not responding. Open Windows Services and check that \"Apollo Service\" is running, or restart the PC.",
     "apollo_auth": "Enter the login and password of the Apollo web panel (https://localhost:47990).",
@@ -556,7 +565,7 @@
     "stream_timeout": "The Moonlight window opened but no video arrived. Usually UDP ports 47998–48000 are closed on the host, or the packet is too large for the VPN. Try packet size 1024 in settings.",
     "moonlight_missing": "Reinstall Streamly: Moonlight files are damaged or were removed by an antivirus.",
     "version_mismatch": "Install the same Streamly version as the host.",
-    "connection_lost": "Connection to the host was lost. Check your shared network app (NetBird, Radmin, Tailscale or ZeroTier) and reconnect.",
+    "connection_lost": "Connection to the host was lost. Check your shared network app (Radmin, NetBird, Tailscale or ZeroTier) and reconnect.",
     "unknown": "Copy the report and send it to whoever set up Streamly.",
     "host_busy": "The streaming server on the host PC is restarting or busy. Wait a minute and connect again."
   },
@@ -627,8 +636,8 @@
       "zerotier": "Start ZeroTier and join the host network.",
       "radminOrZt": "This is the host's Radmin address, but Radmin is not connected here. Ask the host for the address from your shared network (shown in the host window) or start Radmin VPN.",
       "overlay": "This is a NetBird or Tailscale address (100.x.x.x), but that network is not connected here. Start NetBird (or Tailscale) and join the host's network.",
-      "noNetwork": "No gaming network: start NetBird, Radmin VPN, Tailscale or ZeroTier and join the host's network.",
-      "notInNetwork": "The address is not from your networks (NetBird, Radmin, Tailscale, ZeroTier). It will only work on the same local network.",
+      "noNetwork": "No gaming network: start Radmin VPN, NetBird, Tailscale or ZeroTier and join the host's network.",
+      "notInNetwork": "The address is not from your networks (Radmin, NetBird, Tailscale, ZeroTier). It will only work on the same local network.",
       "relayed": "The network connects you through a relay: higher and jumpy latency. Restart NetBird or Tailscale on both PCs; if that does not help, try another network.",
       "highLatencyNet": "High latency: the host is far or the network goes through a relay. Compare networks in the Channel check and pick the best one in Settings → Network.",
       "discovery": "Friends won't see you in the list automatically: another program is using the discovery port. Connecting by address or link still works."
@@ -659,6 +668,7 @@
     "chatIncluded": "The host's Discord is heard in the stream",
     "chatExcluded": "Discord is removed from the stream: you won't hear yourself",
     "chatPending": "Discord will be removed from the stream as soon as it starts",
+    "chatSilent": "The host's Discord is silent now. It is removed once it plays sound",
     "myInput": "My controls",
     "myInputHint": "Turn off so you don't get in the host's way by accident. Lock — turned off by the host.",
     "offByHost": "Turned off by the host",
@@ -687,7 +697,7 @@
     "gamepadHint": "Reconnecting restarts the stream for a couple of seconds",
     "gamepadOff": "The host turned your gamepad off",
     "gamepadReset": "Reconnect",
-    "signalLost": "Lost connection to the host — reconnecting, the game keeps going…",
+    "signalLost": "Lost connection to the host — getting you back into the game…",
     "signalBack": "Connection to the host restored",
     "capLowered": "The host rebalanced bandwidth between players: bitrate up to {{mbps}} Mbps",
     "padsTitle": "Gamepad numbers on the host",
@@ -895,7 +905,6 @@
     }
   },
   "zerotier": {
-    "title": "Or ZeroTier — when Radmin cannot connect",
     "text": "The host creates a network at my.zerotier.com (free for up to 10 devices) and gives friends its ID. Friends: ZeroTier tray icon → “Join New Network…” → ID. The host ticks Auth for them in the member list. Streamly finds the network by itself.",
     "download": "Download ZeroTier"
   },
@@ -965,6 +974,10 @@
     "fixed": "Fixed. If spikes remain, reconnect to Wi-Fi.",
     "fixFailed": "Failed: Windows did not allow changing the power plan.",
     "findings": {
+      "homeLoss": {
+        "title": "The link to your router drops every {{value}} s",
+        "text": "Ping and signal look fine, but every loss is a hitch in the picture. Usually it is Wi-Fi: use a cable, or try another access point or adapter."
+      },
       "homeJitter": {
         "title": "Ping to the router jumps up to {{value}} ms",
         "text": "The host is fine right now, but spikes inside your home network cause stutter in games. Usually it is Wi-Fi: move closer to the router, use 5 GHz or plug in a cable."
@@ -979,7 +992,7 @@
       },
       "vpnDefault": {
         "title": "Internet goes through a VPN: {{value}}",
-        "text": "All traffic goes into the VPN: higher latency, and NetBird or Tailscale may fail to find a direct path. Turn the VPN off while playing or exclude Streamly."
+        "text": "All traffic goes into a VPN or a NetBird or Tailscale exit node: the ping is higher, there may be no direct path, Radmin drops. Turn it off while you play."
       },
       "wifiPower": {
         "title": "Wi-Fi saves power on AC",
@@ -1004,7 +1017,6 @@
   "netBadge": {
     "off": "{{name}} is not connected",
     "missing": "No gaming network",
-    "nbTitle": "NetBird — if Radmin is slow or does not connect",
     "nbText": "The host creates a free account on netbird.io and sends friends a key (Setup Keys). Friends install NetBird and join with the key. Direct connection without the Radmin relay; details in Settings → Network.",
     "nbDownload": "Download NetBird"
   },
@@ -1046,10 +1058,9 @@
     "screenAside": "where to show the stream",
     "here": "Stream is here",
     "primary": "main",
-    "moveHere": "Move here →",
+    "moveHere": "Move here",
     "moving": "Moving…",
     "moveFailed": "Could not move it — try “Windowed” and drag the window",
-    "screensHint": "Click another monitor to move the stream there",
     "oneScreen": "One monitor — the stream is on it",
     "windowMode": "Window",
     "modeHint": "“Borderless” — menu and second monitor without flicker",

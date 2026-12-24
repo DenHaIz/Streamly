@@ -6,6 +6,7 @@ import { join } from 'node:path'
 const TASKKILL = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe')
 import { APOLLO_APP } from '@shared/protocol'
 import type { StreamPolicy, StreamSettings } from '@shared/types'
+import { hostUuid, pinHostAddress } from './hosts'
 
 export interface MoonlightProcess {
   readonly child: ChildProcess
@@ -139,6 +140,8 @@ const MAX_LOG_LINES = 400
  */
 export class MoonlightRunner {
   private readonly runs: RunLog[] = []
+  /** Адрес → ID хоста (см. prepare). */
+  private readonly uuids = new Map<string, string>()
 
   constructor(
     private readonly exePath: string,
@@ -236,8 +239,15 @@ export class MoonlightRunner {
     return this.spawn(['pair', host, '--pin', pin])
   }
 
+  /** Перед list и stream: узнать ID хоста, чтобы видео пошло через этот адрес, а не через прежнюю сеть (hosts.ts). */
+  async prepare(host: string): Promise<void> {
+    const uuid = await hostUuid(host)
+    if (uuid) this.uuids.set(host, uuid)
+  }
+
   /** `list` без GUI: код выхода 0 значит, что клиент сопряжён и хост доступен. */
   list(host: string): MoonlightProcess {
+    pinHostAddress(this.dataDir, host, this.uuids.get(host))
     return this.spawn(['list', host])
   }
 
@@ -253,6 +263,8 @@ export class MoonlightRunner {
   }
 
   stream(host: string, settings: StreamSettings, native?: { width: number; height: number }, policy?: StreamPolicy): MoonlightProcess {
+    // Видео должно идти через ту сеть, которую выбрали и замерили (см. hosts.ts).
+    pinHostAddress(this.dataDir, host, this.uuids.get(host))
     const pads = padMappingsEnv(settings.padMappings)
     return this.spawn(buildStreamArgs(host, settings, native, policy), pads ? { SDL_GAMECONTROLLERCONFIG: pads } : undefined)
   }

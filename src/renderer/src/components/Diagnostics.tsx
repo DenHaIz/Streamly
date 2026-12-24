@@ -1,11 +1,10 @@
-import { AnimatePresence, motion } from 'framer-motion'
 import { CheckCircle2, CircleMinus, ClipboardCopy, RefreshCw, TriangleAlert, XCircle } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { CheckReport, CheckStatus } from '@shared/types'
 import { api } from '@/lib/bridge'
 import { useApp } from '@/store/app'
-import { Button, Modal, softSpring, useLastNonNull } from './ui'
+import { Button, Modal, useLastNonNull } from './ui'
 
 const ICON: Record<CheckStatus, typeof CheckCircle2> = { ok: CheckCircle2, warn: TriangleAlert, fail: XCircle, skip: CircleMinus }
 
@@ -52,25 +51,16 @@ function DiagnosticsBody({ target, onClose }: { target: NonNullable<ReturnType<t
       <h3 className="diag-title">{target.mode === 'client' ? t('diag.title') : t('diag.hostTitle')}</h3>
       {target.mode === 'client' && <div className="faint diag-target">{target.address}</div>}
 
-      <AnimatePresence mode="wait" initial={false}>
-        <motion.div key={report?.summary ?? 'running'} className={`diag-summary pill ${tone}`} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }} transition={{ duration: 0.18 }}>
-          {running && <span className="spinner" style={{ width: 13, height: 13, borderWidth: 2 }} />}
-          {report ? t(`diag.summary.${report.summary}`) : t('diag.running')}
-        </motion.div>
-      </AnimatePresence>
+      <div className={`diag-summary pill ${tone}`}>
+        {running && <span className="spinner" style={{ width: 13, height: 13, borderWidth: 2 }} />}
+        {report ? t(`diag.summary.${report.summary}`) : t('diag.running')}
+      </div>
 
       <div className="diag-list">
-        <AnimatePresence initial={false}>
-          {report?.items.map((item, i) => {
+          {report?.items.map((item) => {
             const Icon = ICON[item.status]
             return (
-              <motion.div
-                key={item.id}
-                className={`diag-item ${item.status}`}
-                initial={{ opacity: 0, x: -10 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{ ...softSpring, delay: i * 0.04 }}
-              >
+              <div key={item.id} className={`diag-item swap ${item.status}`}>
                 <Icon size={18} className="diag-icon" />
                 <div className="diag-text">
                   <div className="diag-name">
@@ -79,17 +69,15 @@ function DiagnosticsBody({ target, onClose }: { target: NonNullable<ReturnType<t
                   </div>
                   {item.hint && item.status !== 'ok' && <div className="diag-hint">{t(`diag.hints.${item.hint}`)}</div>}
                 </div>
-              </motion.div>
+              </div>
             )
           })}
-        </AnimatePresence>
       </div>
 
-      <div className="diag-actions">
+      <div className="modal-actions">
         <Button
-          size="sm"
           variant="ghost"
-          icon={<ClipboardCopy size={14} />}
+          icon={<ClipboardCopy size={16} />}
           onClick={() => {
             void api().copyDiagnostics()
             toast({ tone: 'success', text: t('diag.reportCopied') }, 2500)
@@ -98,10 +86,10 @@ function DiagnosticsBody({ target, onClose }: { target: NonNullable<ReturnType<t
           {t('diag.copyReport')}
         </Button>
         <div className="spacer" />
-        <Button size="sm" icon={<RefreshCw size={14} />} loading={running} onClick={() => void runCheck()}>
+        <Button icon={<RefreshCw size={16} />} loading={running} onClick={() => void runCheck()}>
           {t('diag.again')}
         </Button>
-        <Button size="sm" variant="primary" onClick={onClose}>
+        <Button variant="primary" onClick={onClose}>
           {t('common.close')}
         </Button>
       </div>

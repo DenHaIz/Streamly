@@ -5,6 +5,8 @@ import { isMode } from './modes'
 
 export const PROTOCOL_VERSION = 1
 export const SIGNALING_PORT = 47900
+/** Сколько хост держит место, а игрок пытается вернуться после обрыва. Radmin восстанавливал соединение 95 с (2026-12-24). */
+export const RESUME_WINDOW_MS = 120_000
 export const DISCOVERY_PORT = 47901
 export const DISCOVERY_MAGIC = 'STREAMLY_DISCOVER_V1'
 export const DISCOVERY_REPLY = 'STREAMLY_HOST_V1'
@@ -47,8 +49,9 @@ export type ClientMessage =
 export type HostMessage =
   | { t: 'hostInfo'; v: number; hostName: string; slotsUsed: number; maxSlots: number }
   /** needsPair: хост не знает этого клиента в Apollo, нужно сопряжение (хост — источник истины). */
-  /** features: что умеет хост ('udpProbe' — замер канала и пинги по UDP). */
-  | { t: 'joinAccepted'; trustToken?: string; perms: InputPerms; needsPair: boolean; policy: StreamPolicy; resumeToken?: string; features?: string[] }
+  /** features: что умеет хост ('udpProbe' — замер канала и пинги по UDP). addresses — адреса хоста во всех его сетях:
+   *  пропала одна — игрок возвращается через другую. */
+  | { t: 'joinAccepted'; trustToken?: string; perms: InputPerms; needsPair: boolean; policy: StreamPolicy; resumeToken?: string; features?: string[]; addresses?: string[] }
   | { t: 'joinDenied'; reason: 'denied' | 'full' | 'version' | 'busy' }
   | { t: 'pairBegin'; pin: string }
   /** Очередь дошла: можно запускать Moonlight. */
@@ -190,6 +193,7 @@ const isPolicy = (v: unknown): v is StreamPolicy => {
   if (!v || typeof v !== 'object') return false
   const p = v as Record<string, unknown>
   if (p.fecPercent !== undefined && !int(p.fecPercent, 0, 100)) return false
+  if (p.wideCapKbps !== undefined && !int(p.wideCapKbps, 0, 500_000)) delete p.wideCapKbps
   // Неизвестный режим (хост новее) не повод отвергать условия: просто без режима.
   if (p.mode !== undefined && !isMode(p.mode)) delete p.mode
   if (p.encoder !== undefined) {
@@ -225,6 +229,7 @@ export function parseHostMessage(raw: unknown): HostMessage | null {
       if (m.features !== undefined) {
         if (!Array.isArray(m.features) || m.features.length > 16 || !m.features.every((x) => str(x, 32))) return null
       }
+      if (m.addresses !== undefined && (!Array.isArray(m.addresses) || m.addresses.length > 16 || !m.addresses.every((x) => typeof x === 'string' && validIp(x)))) return null
       break
     case 'probeToken':
       if (!(typeof m.token === 'string' && /^[\w-]{0,16}$/.test(m.token)) || !int(m.port, 1, 65535)) return null

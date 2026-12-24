@@ -9,20 +9,82 @@
   letter-spacing: -0.015em;
 }
 
-.error-detail {
-  font-size: var(--fs-xs);
-  font-family: ui-monospace, Consolas, monospace;
-  max-height: 80px;
-  overflow: auto;
-  user-select: text;
-  word-break: break-word;
-}
-
 .center-card {
   max-width: 520px;
-  margin: 40px auto 0;
+  margin: 24px auto 0;
   text-align: center;
   padding: 32px;
+}
+
+/* Кнопка во всю ширину карточки. */
+.btn.wide {
+  width: 100%;
+}
+
+.chevron {
+  flex: none;
+  transition: transform 0.18s var(--ease);
+}
+
+[aria-expanded='true'] > .chevron {
+  transform: rotate(180deg);
+}
+
+/* «Нужна общая сеть»: список способов, а не объявление — выровнен по левому краю. */
+.net-card {
+  max-width: 620px;
+  margin-top: 0;
+  padding: 24px;
+  text-align: left;
+}
+
+.modal:has(.net-help) {
+  width: min(620px, 100%);
+}
+
+.net-help-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.net-help-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+
+.net-help-icon.ok {
+  color: var(--success-text);
+  background: var(--success-soft);
+}
+
+.net-help-text {
+  margin: 0 0 var(--space-m);
+}
+
+.net-badge {
+  height: 28px;
+  cursor: pointer;
+  transition: filter 0.15s, scale 0.18s var(--ease);
+}
+
+.net-badge:hover {
+  filter: brightness(1.15);
+}
+
+.form-error {
+  padding: 8px 12px;
+  border-radius: 10px;
+  color: var(--danger-text);
+  background: var(--danger-soft);
+  font-size: var(--fs-sm);
 }
 
 /* ---------- Onboarding ---------- */
@@ -33,20 +95,20 @@
 
 .onboarding-grid {
   display: grid;
-  gap: 16px;
+  gap: 12px;
   padding-top: 8px;
 }
 
 .onboarding-hero {
   text-align: center;
-  padding: 8px 0 6px;
+  padding: 0 0 4px;
 }
 
 .hero-logo {
-  width: 72px;
-  height: 72px;
+  width: 56px;
+  height: 56px;
   border-radius: 22%;
-  margin: 0 auto 14px;
+  margin: 0 auto 10px;
   display: grid;
   place-items: center;
   box-shadow: 0 14px 40px rgba(124, 92, 255, 0.35);
@@ -58,7 +120,7 @@
 
 .hero-title {
   margin: 0;
-  font-size: 30px;
+  font-size: 28px;
   font-weight: 750;
   letter-spacing: -0.025em;
 }
@@ -70,6 +132,13 @@
 .onboarding-form {
   display: grid;
   gap: 18px;
+}
+
+/* Язык и тема — рядом: на маленьком экране вся форма с кнопкой помещается без прокрутки. */
+.onboarding-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px 28px;
 }
 
 .field .segmented {
@@ -93,42 +162,49 @@
   gap: 20px;
 }
 
+.settings-btn svg {
+  color: var(--accent-text);
+}
+
 .big-action {
   position: relative;
   overflow: hidden;
   text-align: left;
-  padding: 30px 28px 26px;
+  padding: 28px;
   min-height: 300px;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 10px;
+  gap: 8px;
   border-radius: 26px;
+  transition: border-color 0.18s, scale 0.18s var(--ease);
 }
 
+.big-action:hover {
+  border-color: var(--border-strong);
+}
+
+/* Мягкое пятно — градиентом, без размытия: filter: blur пересчитывался бы на каждом кадре смены экрана. */
 .big-action-glow {
   position: absolute;
-  width: 260px;
-  height: 260px;
-  right: -80px;
-  top: -90px;
-  border-radius: 50%;
-  filter: blur(40px);
-  opacity: 0.55;
-  transition: opacity 0.4s var(--ease), transform 0.6s var(--ease);
+  width: 380px;
+  height: 380px;
+  right: -140px;
+  top: -150px;
+  opacity: 0.6;
+  transition: opacity 0.2s;
 }
 
 .tone-violet .big-action-glow {
-  background: rgba(123, 97, 255, 0.55);
+  background: radial-gradient(closest-side, rgba(123, 97, 255, 0.55), transparent);
 }
 
 .tone-cyan .big-action-glow {
-  background: rgba(34, 199, 238, 0.5);
+  background: radial-gradient(closest-side, rgba(34, 199, 238, 0.5), transparent);
 }
 
 .big-action:hover .big-action-glow {
-  opacity: 0.85;
-  transform: scale(1.15) translate(-10px, 10px);
+  opacity: 1;
 }
 
 .big-action-icon {
@@ -155,32 +231,49 @@
   font-size: 26px;
   font-weight: 750;
   letter-spacing: -0.02em;
-  margin-top: 40px;
+  margin-top: 28px;
 }
 
 .big-action-text {
   color: var(--text-muted);
-  max-width: 300px;
+  /* Описания разной длины: заголовки и кнопки карточек всё равно на одной линии. */
+  flex: 1;
 }
 
-.big-action-arrow {
-  position: absolute;
-  right: 24px;
-  bottom: 24px;
-  width: 42px;
-  height: 42px;
+.big-action-cta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  align-self: stretch;
+  gap: 10px;
+  height: 52px;
+  margin-top: 12px;
+  padding: 0 18px 0 20px;
   border-radius: 14px;
-  display: grid;
-  place-items: center;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  transition: transform 0.35s var(--ease), background-color 0.3s var(--ease), color 0.3s;
+  color: white;
+  font-size: 16px;
+  font-weight: 650;
+  transition: filter 0.15s;
 }
 
-.big-action:hover .big-action-arrow {
+.big-action-cta svg {
+  transition: transform 0.18s var(--ease);
+}
+
+.tone-violet .big-action-cta {
+  background: linear-gradient(135deg, #7b61ff, #5b5bf5);
+}
+
+.tone-cyan .big-action-cta {
+  background: linear-gradient(135deg, #0f9f94, #1586c4);
+}
+
+.big-action:hover .big-action-cta {
+  filter: brightness(1.08);
+}
+
+.big-action:hover .big-action-cta svg {
   transform: translateX(4px);
-  background: var(--text);
-  color: var(--bg);
 }
 
 .banner {
@@ -188,10 +281,14 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 14px 18px;
-  overflow: hidden;
+  margin-bottom: 18px;
+  padding: 12px 12px 12px 18px;
   text-align: left;
   border-radius: 18px;
+}
+
+.banner-text {
+  font-weight: 600;
 }
 
 /* ---------- Мастер и шаги ---------- */
@@ -232,8 +329,15 @@
   display: grid;
   gap: 8px;
   text-align: left;
-  margin: 8px auto 18px;
+  margin: 8px auto 16px;
   max-width: 360px;
+}
+
+.progress-hint {
+  display: grid;
+  place-items: center;
+  min-height: 2.9em;
+  margin: 0 0 16px;
 }
 
 .step {
@@ -243,7 +347,7 @@
   padding: 10px 12px;
   border-radius: 12px;
   color: var(--text-faint);
-  transition: background-color 0.3s var(--ease), color 0.3s var(--ease);
+  transition: background-color 0.18s, color 0.18s;
 }
 
 .step-active {
@@ -296,6 +400,11 @@
   border: none;
   background: transparent;
   padding: 0;
+  transition: scale 0.18s var(--ease);
+}
+
+.address:hover .address-icon:not(.ok) {
+  background: var(--btn-hover);
 }
 
 .address-ip {
@@ -311,14 +420,14 @@
 }
 
 .address-icon {
-  width: 34px;
-  height: 34px;
-  border-radius: 11px;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
   display: grid;
   place-items: center;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  color: var(--text-muted);
+  background: var(--btn);
+  border: 1px solid var(--border-strong);
+  transition: background-color 0.15s;
 }
 
 .address-icon.ok {
@@ -345,7 +454,6 @@
   border-radius: 99px;
   background: var(--surface-2);
   border: 1px solid var(--border);
-  transition: background 0.4s var(--ease);
 }
 
 .slot.on {
@@ -358,16 +466,36 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 12px 16px;
+  min-height: 60px;
+  padding: 10px 12px 10px 16px;
   margin-top: 16px;
   color: var(--warning);
   background: var(--warning-soft);
   border-color: transparent;
-  overflow: hidden;
 }
 
-.warn-card span {
+.warn-card > svg,
+.warn-card > .spinner {
+  flex: none;
+}
+
+.warn-text-main {
+  flex: 1;
+  min-width: 0;
   color: var(--text);
+}
+
+/* Заголовок раздела с кнопками справа. */
+.section-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  margin: 20px 0 10px;
+}
+
+.section-head .section-title {
+  margin: 0;
 }
 
 .list {
@@ -443,23 +571,14 @@
 
 .player-name > .name-text {
   min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  /* Длинный ник переносится, а не обрывается многоточием. */
+  overflow-wrap: anywhere;
+  line-height: 1.25;
 }
 
 .trusted-icon {
   color: var(--success);
   flex: 0 0 auto;
-}
-
-.kick {
-  color: var(--text-faint);
-}
-
-.kick:hover {
-  color: var(--danger);
-  background: var(--danger-soft);
 }
 
 .perms {
@@ -476,12 +595,16 @@
   height: 36px;
   padding: 0 12px 0 8px;
   border-radius: 11px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   background: var(--surface-2);
   color: var(--text-muted);
   font-weight: 560;
   font-size: var(--fs-sm);
-  transition: background-color 0.3s var(--ease), color 0.3s var(--ease), border-color 0.3s var(--ease);
+  transition: background-color 0.15s, color 0.15s, border-color 0.15s, scale 0.18s var(--ease);
+}
+
+.perm:hover:not(:disabled, .static) {
+  border-color: var(--accent);
 }
 
 .player .perms {
@@ -507,7 +630,7 @@
 .perm.on {
   color: var(--accent-text);
   background: var(--accent-soft);
-  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
 }
 
 .perm.static {
@@ -524,9 +647,12 @@
   height: 6px;
   border-radius: 50%;
   background: currentColor;
+  opacity: 0.25;
+  transition: opacity 0.15s;
 }
 
 .perm.on .perm-led {
+  opacity: 1;
   box-shadow: 0 0 8px currentColor;
 }
 
@@ -541,7 +667,6 @@
 }
 
 .empty-icon {
-  animation: float 3s ease-in-out infinite;
   width: 54px;
   height: 54px;
   border-radius: 18px;
@@ -615,9 +740,15 @@
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 14px 18px;
+  padding: 14px 16px 14px 18px;
   width: 100%;
+  min-height: 72px;
   border-radius: 18px;
+  transition: scale 0.18s var(--ease);
+}
+
+.host-card:hover:not(:disabled) {
+  border-color: var(--accent);
 }
 
 .host-card.offline {
@@ -631,8 +762,8 @@
 
 .manual {
   display: flex;
-  gap: 12px;
-  align-items: stretch;
+  gap: 10px;
+  align-items: flex-end;
 }
 
 .connect-hero {
@@ -660,12 +791,6 @@
   }
 }
 
-@keyframes float {
-  50% {
-    transform: translateY(-6px);
-  }
-}
-
 .connect-hero .avatar {
   position: relative;
   border-radius: 20px;
@@ -685,41 +810,53 @@
   gap: 4px;
   position: sticky;
   top: 0;
+  anchor-scope: --tab;
 }
 
 .tab {
   position: relative;
-  z-index: 0;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 40px;
+  height: 44px;
   padding: 0 14px;
   border: none;
   background: transparent;
   border-radius: 12px;
   color: var(--text-muted);
-  font-weight: 560;
+  font-size: 15px;
+  font-weight: 600;
   text-align: left;
-  transition: color 0.25s var(--ease);
+  transition: color 0.15s, background-color 0.15s, scale 0.18s var(--ease);
 }
 
-.tab:hover {
+.tab:hover:not(.active) {
   color: var(--text);
+  background: var(--surface);
 }
 
 .tab.active {
   color: var(--text);
+  anchor-name: --tab;
 }
 
+.tab.active svg {
+  color: var(--accent-text);
+}
+
+/* Подложка выбранной вкладки: едет к новой вкладке и не отстаёт от неё при прокрутке (как .seg-pill). */
 .tab-pill {
   position: absolute;
-  inset: 0;
-  z-index: -1;
+  position-anchor: --tab;
+  left: anchor(left);
+  top: anchor(top);
+  width: anchor-size(width);
+  height: anchor-size(height);
   border-radius: 12px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow);
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  transition: top 0.18s var(--ease), left 0.18s var(--ease), width 0.18s var(--ease);
 }
 
 .tab-body {
@@ -751,7 +888,6 @@
 
 .error-details {
   margin: 0 auto 16px;
-  text-align: left;
 }
 
 .error-details-toggle {
@@ -764,6 +900,7 @@
   color: var(--text-faint);
   font-size: var(--fs-sm);
   font-weight: 600;
+  transition: scale 0.18s var(--ease);
 }
 
 .error-details-toggle:hover {
@@ -771,6 +908,11 @@
 }
 
 pre.error-detail {
+  font-size: var(--fs-xs);
+  font-family: ui-monospace, Consolas, monospace;
+  text-align: left;
+  user-select: text;
+  word-break: break-word;
   margin: 6px 0 0;
   padding: 10px 12px;
   border-radius: 10px;
@@ -786,13 +928,26 @@ pre.error-detail {
   gap: 10px;
   justify-content: center;
   flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+/* Главная кнопка — первой строкой во всю ширину, остальные под ней поровну: без случайных переносов «две и одна». */
+.error-actions .btn {
+  flex: 1 1 0;
+}
+
+.error-actions .btn-primary {
+  order: -1;
+  flex-basis: 100%;
+  height: 50px;
+  font-size: 15.5px;
 }
 
 .error-diag {
   display: flex;
-  gap: 4px;
+  gap: 8px;
   justify-content: center;
-  margin-top: 14px;
+  margin-top: 16px;
   padding-top: 12px;
   border-top: 1px solid var(--border);
 }
@@ -828,10 +983,6 @@ pre.error-detail {
 .diag-list {
   display: grid;
   gap: 6px;
-  max-height: min(52vh, 420px);
-  overflow-y: auto;
-  margin: 0 -4px;
-  padding: 0 4px;
 }
 
 .diag-item {
@@ -890,15 +1041,8 @@ pre.error-detail {
   user-select: text;
 }
 
-.diag-actions {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  margin-top: 16px;
-}
-
 .modal:has(.diag) {
-  width: min(540px, 100%);
+  width: min(580px, 100%);
 }
 
 /* ---------- Как начать ---------- */
@@ -933,12 +1077,6 @@ pre.error-detail {
   color: var(--accent-text);
 }
 
-.host-actions {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
 .upload-note {
   margin-top: 10px;
   font-size: var(--fs-sm);
@@ -948,7 +1086,13 @@ pre.error-detail {
   gap: 6px;
 }
 
+/* У левого края — все строки шапки, в том числе перенесённый ник. */
+.player:has(.player-tags:not(:empty)) .player-head {
+  margin-bottom: 10px;
+}
+
 .rtt {
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
@@ -970,33 +1114,16 @@ pre.error-detail {
   margin: 2px 0 10px;
 }
 
-.manual .btn-ghost {
-  border-color: var(--border);
-}
-
 /* Поле адреса сжимается (у input своя ширина по умолчанию ~20 символов): иначе на окне 860 px кнопка «Подключиться»
    вылезала за карточку. Адрес — до 15 символов, хватает и 120 px. */
 .manual .field {
+  flex: 1;
   min-width: 120px;
 }
 
 .manual .input {
   width: 100%;
   min-width: 0;
-}
-
-.host-actions {
-  flex-wrap: nowrap;
-}
-
-/* На узком окне второстепенные кнопки хоста — только иконка (подпись в подсказке). */
-@media (max-width: 1000px) {
-  .host-actions .btn-label.collapsible {
-    display: none;
-  }
-  .host-actions .btn:has(.collapsible) {
-    padding: 0 12px;
-  }
 }
 
 /* ---------- Управление трансляцией (экран «Идёт трансляция» и меню Alt+Q) ---------- */
@@ -1079,7 +1206,6 @@ pre.error-detail {
   display: flex;
   align-items: center;
   gap: 10px;
-  overflow: hidden;
 }
 
 .sc-apply .sc-hint {
@@ -1095,7 +1221,10 @@ pre.error-detail {
   border-radius: var(--radius-sm);
   color: var(--warning);
   background: var(--warning-soft);
-  overflow: hidden;
+}
+
+.sc-warning svg {
+  flex: none;
 }
 
 .sc-warning span {
@@ -1104,7 +1233,7 @@ pre.error-detail {
 }
 
 .perm:disabled {
-  opacity: 0.55;
+  opacity: 0.6;
   cursor: not-allowed;
 }
 
@@ -1118,7 +1247,15 @@ pre.error-detail {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
-  margin-top: 6px;
+  margin-bottom: 12px;
+}
+
+.player-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 4px;
 }
 
 .player-tags:empty {
@@ -1126,7 +1263,7 @@ pre.error-detail {
 }
 
 .pill.tag {
-  height: 20px;
+  height: 22px;
   font-size: var(--fs-xs);
   gap: 4px;
   padding: 0 8px;
@@ -1149,7 +1286,6 @@ pre.error-detail {
 .info-note.warn {
   color: var(--text);
   background: var(--warning-soft);
-  overflow: hidden;
 }
 
 .slider-field {
@@ -1201,7 +1337,7 @@ pre.error-detail {
   border: 1px solid var(--border-strong);
   border-bottom-width: 2px;
   background: var(--surface-2);
-  font: 600 12px var(--font);
+  font: 600 13px var(--font);
   color: var(--text-muted);
   white-space: nowrap;
 }
@@ -1211,6 +1347,7 @@ pre.error-detail {
   align-items: center;
   justify-content: center;
   gap: 8px;
+  margin-bottom: 14px;
   font-size: var(--fs-sm);
   color: var(--text-faint);
 }
@@ -1222,36 +1359,49 @@ html.overlay-mode body {
   background: transparent;
 }
 
-html.overlay-mode body {
-  transition: none;
-}
-
 .overlay-root {
   position: fixed;
   inset: 0;
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  padding: 7vh 16px 16px;
+  padding: 6vh 16px 16px;
   background: rgba(6, 7, 12, 0.5);
+  animation: fade-in 0.14s ease-out both;
+}
+
+.overlay-root[data-closing] {
+  animation: fade-out 0.1s ease-in both;
+  pointer-events: none;
 }
 
 .overlay-panel {
   width: min(540px, 100%);
-  max-height: 86vh;
-  overflow-y: auto;
-  padding: 18px 20px 14px;
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   border-radius: var(--radius-lg);
   border: 1px solid var(--border-strong);
   background: var(--surface-solid);
   box-shadow: var(--shadow-lg);
+  animation: modal-in 0.2s var(--ease) both;
+}
+
+/* Прокручивается только середина: шапка и «Вернуться в игру» всегда на месте. Полосы нет — колесом мыши. */
+.overlay-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 0 20px 16px;
 }
 
 .overlay-head {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding-bottom: 6px;
+  padding: 16px 20px 10px;
 }
 
 .overlay-host {
@@ -1271,22 +1421,13 @@ html.overlay-mode body {
   font-variant-numeric: tabular-nums;
 }
 
-.overlay-panel .stream-controls {
-  margin: 6px 0 12px;
-}
-
 .overlay-actions {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
-  /* Кнопки «В игру» и «Отключиться» всегда видны, даже когда меню прокручивается. */
-  position: sticky;
-  bottom: -14px;
-  margin: 0 -20px;
-  padding: 10px 20px 14px;
-  background: var(--surface-solid);
+  flex: none;
+  padding: 12px 20px 14px;
   border-top: 1px solid var(--border);
-  z-index: 1;
 }
 
 .overlay-actions.single .btn-primary {
@@ -1294,7 +1435,7 @@ html.overlay-mode body {
 }
 
 .overlay-tip {
-  margin-top: 10px;
+  grid-column: 1 / -1;
   text-align: center;
   font-size: var(--fs-xs);
   color: var(--text-faint);
@@ -1337,6 +1478,11 @@ html.overlay-mode body {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
+}
+
+/* Нечётная плитка — во всю ширину, а не с дыркой рядом. */
+.stats-grid > .stat:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
 }
 
 .stat {
@@ -1383,7 +1529,10 @@ html.overlay-mode body {
   color: var(--accent-text);
   background: var(--accent-soft);
   font-size: var(--fs-sm);
-  overflow: hidden;
+}
+
+.input-request svg {
+  flex: none;
 }
 
 .input-request span {
@@ -1400,7 +1549,6 @@ html.overlay-mode body {
   padding: 4px 12px;
   border-radius: var(--radius);
   border: 1px solid var(--border);
-  transition: border-color 0.3s var(--ease), background-color 0.3s var(--ease);
 }
 
 .encoder-group.used {
@@ -1426,6 +1574,16 @@ html.overlay-mode body {
 }
 
 /* ---------- Запросы на подключение: кнопки переносятся, а не обрезаются ---------- */
+.request-from {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 2px;
+  color: var(--text-faint);
+  font-size: var(--fs-sm);
+}
+
 .request-actions {
   display: flex;
   gap: 8px;
@@ -1437,7 +1595,7 @@ html.overlay-mode body {
     display: none;
   }
   .request-actions .btn:has(.collapsible) {
-    padding: 0 10px;
+    padding: 0 12px;
   }
 }
 
@@ -1460,13 +1618,13 @@ html.overlay-mode body {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  padding: 6px 8px 6px 12px;
-  border-radius: 12px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text-muted);
-  font-weight: 560;
-  font-size: var(--fs-sm);
+  height: 46px;
+  padding: 0 10px 0 14px;
+  border-radius: 13px;
+  border: 1px solid var(--border-strong);
+  background: var(--btn);
+  font-weight: 600;
+  transition: scale 0.18s var(--ease);
 }
 
 .advanced-card {
@@ -1494,8 +1652,9 @@ html.overlay-mode body {
   border: 0;
   background: none;
   color: var(--accent-text);
-  font: 560 12.5px var(--font);
+  font: 600 13.5px var(--font);
   cursor: pointer;
+  transition: scale 0.18s var(--ease);
 }
 
 .link-btn:hover {
@@ -1508,6 +1667,7 @@ html.overlay-mode body {
 
 /* ---------- Обновления ---------- */
 .update-banner {
+  margin-bottom: 18px;
   border-color: color-mix(in srgb, var(--accent) 35%, transparent);
 }
 
@@ -1546,7 +1706,7 @@ html.overlay-mode body {
 
 .update-later {
   display: flex;
-  gap: 14px;
+  gap: 8px;
 }
 
 .update-actions {
@@ -1557,7 +1717,7 @@ html.overlay-mode body {
 }
 
 .update-notes {
-  margin-top: 8px;
+  margin: 8px 0 0;
   padding: 10px 12px;
   border-radius: 10px;
   background: var(--surface-2);
@@ -1593,6 +1753,7 @@ html.overlay-mode body {
   height: 100%;
   background: var(--accent-grad);
   transform-origin: left center;
+  transition: transform 0.4s ease-out;
 }
 
 /* В баннере подсказка под кнопкой: текст о версии не сжимается. */
@@ -1609,36 +1770,68 @@ html.overlay-mode body {
 }
 
 /* ---------- Меню действий игрока у хоста ---------- */
+/* Меню привязано к кнопке «…» своей карточки и живёт поверх всего окна. */
 .player-menu {
-  position: relative;
+  anchor-scope: --player-menu;
+}
+
+.player-menu > .btn {
+  anchor-name: --player-menu;
 }
 
 .menu-popover {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 6px);
-  z-index: 20;
+  position: fixed;
+  position-anchor: --player-menu;
+  position-area: bottom span-left;
+  position-try-fallbacks: flip-block;
+  inset: auto;
+  margin: 6px 0;
   min-width: 230px;
+  width: max-content;
+  max-width: 300px;
   padding: 6px;
-  display: grid;
   gap: 2px;
+  color: var(--text);
   background: var(--surface-solid);
+  border-color: var(--border-strong);
+  border-radius: 14px;
   box-shadow: var(--shadow-lg);
-  transform-origin: top right;
+  opacity: 0;
+  transform: translateY(-4px);
+  transition:
+    opacity 0.12s ease-out,
+    transform 0.12s ease-out,
+    display 0.12s allow-discrete,
+    overlay 0.12s allow-discrete;
+}
+
+.menu-popover:popover-open {
+  display: grid;
+  opacity: 1;
+  transform: none;
+}
+
+@starting-style {
+  .menu-popover:popover-open {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
 }
 
 .menu-item {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 8px 10px;
+  min-height: 38px;
+  padding: 8px 12px;
   border: 0;
   border-radius: 9px;
   background: transparent;
   color: var(--text);
-  font: 550 13px var(--font);
+  font: 560 14px var(--font);
   text-align: left;
   cursor: pointer;
+  transition: scale 0.18s var(--ease);
 }
 
 .menu-item:hover,
@@ -1660,7 +1853,7 @@ html.overlay-mode body {
 .pads-panel {
   display: grid;
   gap: 8px;
-  padding: 10px 2px 2px 48px;
+  padding: 2px 2px 2px 48px;
 }
 
 .pads-list {
@@ -1699,13 +1892,6 @@ html.overlay-mode body {
   color: var(--text-faint);
 }
 
-.pad-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* ---------- Меню хоста поверх игры ---------- */
 .overlay-panel.host-menu {
   width: min(760px, 100%);
@@ -1713,9 +1899,17 @@ html.overlay-mode body {
 
 .host-menu-actions {
   display: flex;
-  flex-wrap: wrap;
   gap: 8px;
-  margin: 8px 0 12px;
+  margin: 4px 0 14px;
+}
+
+.host-menu-actions .btn {
+  flex: 1 1 auto;
+}
+
+/* Первая карточка игрока (или запроса) не прижата к шапке раздела. */
+.host-menu .list {
+  margin-bottom: 14px;
 }
 
 .host-menu-actions .kbd {
@@ -1724,7 +1918,7 @@ html.overlay-mode body {
 }
 
 .host-menu-players {
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
 }
 
 .hotkey-hint {
@@ -1774,26 +1968,22 @@ html.notify-mode body {
 .notify-keys {
   display: flex;
   align-items: center;
-  gap: 4px;
-  margin-top: 3px;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 5px;
   font-size: var(--fs-xs);
   color: var(--text-faint);
 }
 
 .notify-keys .kbd {
-  height: 18px;
-  padding: 0 5px;
+  height: 20px;
+  padding: 0 6px;
   font-size: var(--fs-xs);
 }
 
 .notify-buttons {
   display: flex;
-  gap: 4px;
-}
-
-.notify-buttons .icon-btn {
-  width: 32px;
-  height: 32px;
+  gap: 6px;
 }
 
 /* ---------- Горячие клавиши ---------- */
@@ -1821,7 +2011,7 @@ html.notify-mode body {
   align-items: center;
   gap: 8px;
   min-width: 170px;
-  height: 34px;
+  height: 38px;
   padding: 0 12px;
   border-radius: 10px;
   border: 1px solid var(--border-strong);
@@ -1830,7 +2020,7 @@ html.notify-mode body {
   color: var(--text);
   font: 600 13px var(--font);
   cursor: pointer;
-  transition: border-color 0.2s var(--ease), background-color 0.2s var(--ease);
+  transition: border-color 0.2s var(--ease), background-color 0.2s var(--ease), scale 0.18s var(--ease);
 }
 
 .hotkey-input.empty {
@@ -1861,26 +2051,20 @@ html.notify-mode body {
 }
 
 .host-menu .request-actions .btn:has(.collapsible) {
-  padding: 0 10px;
+  padding: 0 12px;
 }
 
 /* Плашка: ник и действие отдельными строками, подсказки клавиш не рвутся посередине. */
 .notify-name {
   font-weight: 650;
   font-size: var(--fs-sm);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 
 .notify-what {
   font-size: var(--fs-sm);
   color: var(--text-muted);
-}
-
-.notify-keys {
-  flex-wrap: wrap;
-  column-gap: 10px;
 }
 
 .nowrap {
@@ -1953,8 +2137,8 @@ html.notify-mode body {
   flex: none;
 }
 
-.pad-wizard {
-  width: min(460px, calc(100vw - 64px));
+.modal:has(.pad-wizard) {
+  width: min(560px, 100%);
 }
 
 .pad-progress {
@@ -1968,6 +2152,8 @@ html.notify-mode body {
   height: 100%;
   border-radius: 99px;
   background: var(--accent);
+  transform-origin: left center;
+  transition: transform 0.2s var(--ease);
 }
 
 .pad-prompt {
@@ -2012,7 +2198,7 @@ html.notify-mode body {
 }
 
 .pad-binds .pill {
-  transition: background-color 0.25s var(--ease), color 0.25s var(--ease);
+  transition: background-color 0.15s, color 0.15s;
 }
 
 .pad-wizard-actions {
@@ -2112,13 +2298,18 @@ html.notify-mode body {
   font-weight: 560;
   font-size: var(--fs-sm);
   cursor: pointer;
+  transition: scale 0.18s var(--ease);
 }
 
 .disclosure svg {
-  transition: transform 0.25s var(--ease);
+  transition: transform 0.18s var(--ease);
 }
 
-.steps {
+.disclosure:hover {
+  text-decoration: underline;
+}
+
+.how-to {
   margin: 0 0 var(--space-m);
   padding-left: var(--space-xl);
   display: grid;
@@ -2128,7 +2319,7 @@ html.notify-mode body {
   line-height: 1.5;
 }
 
-.steps + .row-buttons {
+.how-to + .row-buttons {
   margin-bottom: var(--space-m);
 }
 
@@ -2160,11 +2351,18 @@ html.notify-mode body {
   font-size: var(--fs-sm);
 }
 
+/* Кнопки окна прижаты к низу: в маленьком окне содержимое прокручивается, а «Закрыть» остаётся на виду. */
 .modal-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-s);
-  margin-top: var(--space-xl);
+  position: sticky;
+  bottom: -24px;
+  z-index: 2;
+  margin: var(--space-l) -24px -24px;
+  padding: var(--space-m) 24px 20px;
+  background: var(--surface-solid);
 }
 
 .channel-verdict {
@@ -2225,6 +2423,8 @@ html.notify-mode body {
 .progress-bar {
   height: 100%;
   background: var(--accent-grad);
+  transform-origin: left center;
+  transition: transform 1s linear;
 }
 
 .channel-grid {
@@ -2330,16 +2530,25 @@ html.notify-mode body {
   margin: 0 0 var(--space-m);
   padding: var(--space-m) var(--space-l);
   border-radius: var(--radius);
+  border: 1px solid var(--border);
   background: var(--surface-2);
 }
 
-.net-alt:last-of-type {
-  margin-bottom: var(--space-l);
+.net-alt.best {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.net-alt-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-s);
+  min-height: 36px;
+  margin-bottom: var(--space-xs);
 }
 
 .net-alt-title {
-  margin-bottom: var(--space-xs);
-  font-weight: 600;
+  font-weight: 650;
+  font-size: 15px;
 }
 
 .net-alt-text {
@@ -2351,4 +2560,20 @@ html.notify-mode body {
   display: flex;
   gap: var(--space-xs);
   align-items: center;
+}
+
+/* Второстепенная кнопка на жёлтой плашке: обычный текст читается лучше жёлтого по жёлтому. */
+.warn-card .btn-ghost {
+  color: var(--text);
+}
+
+/* Самое маленькое окно (860×600): главный экран помещается без прокрутки. */
+@media (max-height: 640px) {
+  .page {
+    padding-bottom: 18px;
+  }
+  .big-action {
+    padding: 20px;
+    min-height: 0;
+  }
 }

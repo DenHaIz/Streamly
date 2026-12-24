@@ -17,8 +17,6 @@
   --fs-sm: 13.5px;
   --fs-base: 14.5px;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --theme-transition: background-color 0.45s var(--ease), color 0.45s var(--ease), border-color 0.45s var(--ease),
-    box-shadow 0.45s var(--ease);
 
   --accent: #6c5cff;
   --accent-2: #22c7ee;
@@ -37,9 +35,13 @@
   --surface: rgba(255, 255, 255, 0.9);
   --surface-solid: #ffffff;
   --surface-2: #eef0f6;
-  --surface-hover: #e7e9f2;
+  --surface-hover: #e1e4ef;
+  /* Выбранный пункт переключателя и обычная кнопка: заметно отличаются и от карточки, и от подложки. */
+  --pill: #ffffff;
+  --btn: #ffffff;
+  --btn-hover: #eef0f8;
   --border: rgba(20, 24, 40, 0.09);
-  --border-strong: rgba(20, 24, 40, 0.16);
+  --border-strong: rgba(20, 24, 40, 0.18);
   --text: #141824;
   --text-muted: #5d6478;
   --text-faint: #5b6276;
@@ -63,9 +65,12 @@
   --surface: rgba(24, 27, 36, 0.88);
   --surface-solid: #171a22;
   --surface-2: #1e2230;
-  --surface-hover: #252a3a;
+  --surface-hover: #2b3145;
+  --pill: #3b4263;
+  --btn: #262b3b;
+  --btn-hover: #323950;
   --border: rgba(255, 255, 255, 0.07);
-  --border-strong: rgba(255, 255, 255, 0.14);
+  --border-strong: rgba(255, 255, 255, 0.16);
   --text: #eceef5;
   --text-muted: #a9b0c3;
   --text-faint: #9097ab;
@@ -101,7 +106,6 @@ body {
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
   user-select: none;
-  transition: var(--theme-transition);
 }
 
 button,
@@ -159,7 +163,6 @@ textarea {
     radial-gradient(35% 30% at 85% 85%, var(--bg-glow-2), transparent 70%);
   animation: aurora 26s ease-in-out infinite alternate;
   will-change: transform;
-  transition: opacity 0.6s var(--ease);
 }
 
 /* Ключевые кадры — с заложенной кривой замедления, между ними steps(): фон обновляется 30 раз в секунду (сдвиг за шаг
@@ -236,15 +239,20 @@ textarea {
   }
 }
 
+/* Кнопка «Назад» отстоит от верха, низа и левого края одинаково — на 8 px; без неё так же стоит значок (13 px). */
 .titlebar {
-  height: 40px;
-  flex: 0 0 40px;
+  height: 48px;
+  flex: 0 0 48px;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 0 14px;
+  gap: 12px;
+  padding: 0 13px;
   padding-right: max(150px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 12px));
   -webkit-app-region: drag;
+}
+
+.titlebar:has(.back-btn) {
+  padding-left: 8px;
 }
 
 .titlebar .no-drag {
@@ -278,7 +286,9 @@ textarea {
   inset: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 8px 32px 32px;
+  /* Место под полосу прокрутки занято всегда: содержимое не сдвигается, когда она появляется. */
+  scrollbar-gutter: stable;
+  padding: 8px 22px 32px 32px;
 }
 
 .page-inner {
@@ -290,7 +300,8 @@ textarea {
   display: flex;
   align-items: center;
   gap: 12px;
-  margin: 6px 0 22px;
+  min-height: 50px;
+  margin: 2px 0 18px;
 }
 
 .page-title {
@@ -311,7 +322,6 @@ textarea {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow);
-  transition: var(--theme-transition);
 }
 
 .card-pad {
@@ -339,26 +349,34 @@ textarea {
 }
 
 /* ---------- Кнопки ---------- */
-
+/*
+ * Три уровня заметности: главное действие экрана — цветная заливка (primary, success, danger-solid),
+ * обычное — светлая плашка с рамкой, второстепенное (ghost) — только рамка. Кнопок без рамки нет,
+ * кроме крестика в уведомлении (plain): иначе их не видно, пока не наведёшь мышь.
+ */
 .btn {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  height: 40px;
+  flex: 0 0 auto;
+  height: 42px;
   padding: 0 18px;
   border-radius: 12px;
-  border: 1px solid var(--border);
-  background: var(--surface-2);
-  font-weight: 600;
+  border: 1px solid var(--border-strong);
+  background: var(--btn);
+  font-weight: 620;
   white-space: nowrap;
-  transition: background-color 0.2s var(--ease), border-color 0.2s var(--ease), color 0.2s var(--ease),
-    opacity 0.2s var(--ease);
+  transition: background-color 0.15s, border-color 0.15s, color 0.15s, filter 0.15s, scale 0.18s var(--ease);
 }
 
-.btn:hover {
-  background: var(--surface-hover);
+.btn > svg {
+  flex: none;
+}
+
+.btn:hover:not(:disabled) {
+  background-color: var(--btn-hover);
 }
 
 .btn:disabled {
@@ -366,72 +384,89 @@ textarea {
   cursor: default;
 }
 
-.btn-primary {
-  border: none;
+.btn-primary,
+.btn-success,
+.btn-danger-solid {
+  border-color: transparent;
+  background-origin: border-box;
   color: white;
-  background: var(--accent-grad);
-  background-size: 160% 160%;
-  background-position: 0% 50%;
-  box-shadow: 0 6px 20px rgba(108, 92, 255, 0.35);
-  transition: background-position 0.5s var(--ease), box-shadow 0.3s var(--ease), opacity 0.2s;
 }
 
-.btn-primary:hover {
-  background: var(--accent-grad);
-  background-size: 160% 160%;
-  background-position: 100% 50%;
-  box-shadow: 0 8px 28px rgba(108, 92, 255, 0.45);
+.btn-primary {
+  background-image: var(--accent-grad);
+  box-shadow: 0 4px 16px rgba(108, 92, 255, 0.35);
+}
+
+.btn-success {
+  background: linear-gradient(135deg, #1fa953, #16924a);
+  box-shadow: 0 4px 14px rgba(34, 197, 94, 0.25);
+}
+
+.btn-danger-solid {
+  background: linear-gradient(135deg, #ea4c49, #cf2744);
+  box-shadow: 0 4px 14px rgba(239, 68, 68, 0.28);
+}
+
+.btn-primary:hover:not(:disabled),
+.btn-success:hover:not(:disabled),
+.btn-danger-solid:hover:not(:disabled) {
+  filter: brightness(1.1);
 }
 
 .btn-ghost {
   background: transparent;
-  border-color: transparent;
 }
 
-.btn-ghost:hover {
-  background: var(--surface-2);
+.btn-ghost:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.btn-plain {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-muted);
+}
+
+.btn-plain:hover:not(:disabled) {
+  background: var(--surface-hover);
 }
 
 .btn-danger {
   background: var(--danger-soft);
-  border-color: transparent;
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
   color: var(--danger-text);
 }
 
-.btn-danger:hover {
+.btn-danger:hover:not(:disabled) {
   background: var(--danger);
   color: white;
 }
 
-.btn-success {
-  background: var(--success);
-  border-color: transparent;
-  color: white;
-}
-
-.btn-success:hover {
-  filter: brightness(0.92);
-}
-
 .btn-sm {
-  height: 32px;
-  padding: 0 12px;
+  height: 36px;
+  padding: 0 14px;
   font-size: var(--fs-sm);
   border-radius: 10px;
 }
 
 .btn-lg {
-  height: 48px;
-  padding: 0 26px;
-  font-size: 15px;
+  height: 50px;
+  padding: 0 24px;
+  font-size: 15.5px;
   border-radius: 14px;
 }
 
 .icon-btn {
-  width: 36px;
-  height: 36px;
+  width: 38px;
+  height: 38px;
   padding: 0;
   border-radius: 11px;
+}
+
+.back-btn {
+  height: 32px;
+  padding: 0 13px 0 10px;
+  gap: 6px;
 }
 
 /* ---------- Поля ---------- */
@@ -459,7 +494,7 @@ textarea {
   border: 1px solid var(--border-strong);
   background: var(--surface-solid);
   outline: none;
-  transition: border-color 0.2s var(--ease), box-shadow 0.2s var(--ease), var(--theme-transition);
+  transition: border-color 0.2s var(--ease), box-shadow 0.2s var(--ease);
 }
 
 .input:focus {
@@ -482,11 +517,12 @@ textarea {
   border-radius: 12px;
   background: var(--surface-2);
   border: 1px solid var(--border);
+  anchor-scope: --seg;
 }
 
 .segmented button {
   position: relative;
-  z-index: 0;
+  z-index: 1;
   border: none;
   background: transparent;
   height: 32px;
@@ -495,7 +531,7 @@ textarea {
   font-weight: 550;
   font-size: var(--fs-sm);
   color: var(--text-muted);
-  transition: color 0.25s var(--ease);
+  transition: color 0.15s, scale 0.18s var(--ease);
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -509,17 +545,27 @@ textarea {
   cursor: default;
 }
 
-.segmented button.active {
+.segmented button:hover:not(:disabled) {
   color: var(--text);
 }
 
+.segmented button.active {
+  color: var(--text);
+  anchor-name: --seg;
+}
+
+/* Подложка привязана к выбранной кнопке (anchor): едет к новой, но не отстаёт при прокрутке и сдвиге страницы. */
 .segmented .seg-pill {
   position: absolute;
-  inset: 0;
-  z-index: -1;
+  position-anchor: --seg;
+  left: anchor(left);
+  top: anchor(top);
+  width: anchor-size(width);
+  height: anchor-size(height);
   border-radius: 9px;
-  background: var(--surface-solid);
-  box-shadow: var(--shadow);
+  background: var(--pill);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18), inset 0 0 0 1px var(--border-strong);
+  transition: left 0.18s var(--ease), width 0.18s var(--ease);
 }
 
 .switch {
@@ -532,19 +578,32 @@ textarea {
   padding: 3px;
   background: var(--border-strong);
   display: flex;
-  transition: background-color 0.3s var(--ease);
+  transition: background-color 0.18s;
 }
 
 .switch.on {
   background: var(--accent);
 }
 
+.switch.on .switch-knob {
+  transform: translateX(18px);
+}
+
 .switch-knob {
   width: 20px;
   height: 20px;
-  border-radius: 50%;
+  border-radius: 10px;
   background: white;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+  transition: transform 0.18s var(--ease), width 0.18s var(--ease);
+}
+
+.switch:active:not(:disabled) .switch-knob {
+  width: 24px;
+}
+
+.switch.on:active:not(:disabled) .switch-knob {
+  transform: translateX(14px);
 }
 
 .switch:disabled {
@@ -571,6 +630,9 @@ textarea {
 }
 
 .row-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-weight: 560;
 }
 
@@ -582,7 +644,7 @@ textarea {
 }
 
 .select {
-  height: 36px;
+  height: 38px;
   padding: 0 32px 0 12px;
   border-radius: 10px;
   border: 1px solid var(--border-strong);
@@ -594,7 +656,7 @@ textarea {
   min-width: 170px;
   outline: none;
   cursor: pointer;
-  transition: border-color 0.2s var(--ease), var(--theme-transition);
+  transition: border-color 0.2s var(--ease);
 }
 
 .select:focus {
@@ -666,6 +728,12 @@ textarea {
   border-radius: 50%;
   background: currentColor;
   animation: pulse 1.8s ease-out infinite;
+}
+
+/* Расходящийся круг не заходит на текст рядом: он в 3,2 раза больше точки. */
+.pill:has(> .dot.pulse) {
+  gap: 11px;
+  padding-left: 14px;
 }
 
 @keyframes pulse {
@@ -756,7 +824,7 @@ textarea {
   gap: 12px;
   min-width: 260px;
   max-width: 420px;
-  padding: 12px 14px;
+  padding: 12px 12px 12px 14px;
   border-radius: 14px;
   background: var(--surface-solid);
   border: 1px solid var(--border);
@@ -779,11 +847,55 @@ textarea {
   position: fixed;
   inset: 0;
   z-index: 40;
-  background: rgba(8, 10, 16, 0.45);
-  backdrop-filter: blur(3px);
+  /* Без размытия: оно пересчитывается на каждом кадре появления и роняет их на слабых видеокартах. */
+  background: rgba(8, 10, 16, 0.62);
   display: grid;
   place-items: center;
   padding: 24px;
+  animation: fade-in 0.16s ease-out both;
+}
+
+.backdrop > .modal {
+  animation: modal-in 0.2s var(--ease) both;
+}
+
+.backdrop[data-closing] {
+  animation: fade-out 0.13s ease-in both;
+  pointer-events: none;
+}
+
+.backdrop[data-closing] > .modal {
+  animation: none;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes modal-in {
+  from {
+    transform: translateY(10px) scale(0.98);
+  }
+}
+
+/* Новое содержимое на месте прежнего (подсказка мастера, итог проверки): коротко проступает. */
+.swap {
+  animation: swap-in 0.16s ease-out both;
+}
+
+@keyframes swap-in {
+  from {
+    opacity: 0.35;
+    transform: translateY(4px);
+  }
 }
 
 .modal {
@@ -797,17 +909,108 @@ textarea {
   max-height: calc(100vh - 48px);
   overflow-y: auto;
   scrollbar-width: none;
+  outline: none;
 }
 
 .modal::-webkit-scrollbar {
   display: none;
 }
 
+/* Раскрывающийся блок: отступы содержимого — внутри его высоты, иначе в начале и конце анимации был бы рывок. */
+.collapse {
+  display: flow-root;
+}
+
+/* ---------- Смена экранов, вкладок и этапов ----------
+ * Прошлое тает и отъезжает, новое в то же время проступает и подъезжает. Оба слоя двигает видеокарта.
+ */
+/* Окно поверх игры прячут пустым (vanish в src/main/index.ts). */
+html[data-blank] body {
+  visibility: hidden;
+}
+
+.panes {
+  position: relative;
+}
+
+/* Уходящее может быть длиннее нового: полоса прокрутки из-за него не прыгает. */
+.panes[data-moving] {
+  overflow-y: clip;
+  overflow-clip-margin: 40px;
+}
+
+.view-out,
+.page-out {
+  pointer-events: none;
+  animation: leave 0.1s ease-out both;
+}
+
+.view-out {
+  position: absolute;
+  inset: 0 0 auto;
+  --to: 0, calc(var(--dir, 1) * -10px);
+}
+
+.view-in,
+.page-in {
+  animation:
+    appear-fade 0.22s cubic-bezier(0.2, 0.6, 0.35, 1) backwards,
+    arrive 0.28s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.view-in {
+  --from: 0, calc(var(--dir, 1) * 16px);
+}
+
+.page-in {
+  --from: calc(var(--dir, 1) * 28px), 0;
+}
+
+.page-out {
+  --to: calc(var(--dir, 1) * -18px), 0;
+}
+
+@keyframes leave {
+  to {
+    opacity: 0;
+    transform: translate(var(--to));
+  }
+}
+
+@keyframes appear-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes arrive {
+  from {
+    transform: translate(var(--from));
+  }
+}
+
+/* Смена темы: прежний вид окна растворяется в новом (lib/theme.ts). */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 0.2s;
+  animation-timing-function: ease-out;
+}
+
+html[data-repaint] * {
+  transition: none !important;
+}
+
 /* Окно неактивно или скрыто (пока друг играет): бесконечные анимации на паузе, чтобы не тратить GPU. */
-html[data-idle] *,
-html[data-idle] *::before,
-html[data-idle] *::after {
+/* Только бесконечные: появление экрана, окна или уведомления на паузе застыло бы на первом кадре — невидимым. */
+html[data-idle] :is(.aurora, .spinner, .spin, .setup-orb-ring, .radar.active span, .pulse-ring),
+html[data-idle] .request-ring::after {
   animation-play-state: paused !important;
+}
+
+/* Застывший круг выглядел бы пятном вокруг точки. */
+html[data-idle] .dot.pulse::after {
+  animation: none;
+  opacity: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -858,6 +1061,7 @@ html[data-idle] *::after {
   line-height: 1.45;
   text-align: left;
   white-space: normal;
+  animation: fade-in 0.12s ease-out both;
 }
 
 .tooltip .tip-line {
@@ -874,12 +1078,6 @@ html[data-idle] *::after {
 .tip-anchor {
   display: inline-flex;
   align-items: center;
-}
-
-.row-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
 }
 
 .row-help {

@@ -78,7 +78,7 @@ export interface PadRawState {
 export type HostDisplayChoice = 'primary' | 'virtual' | string
 
 /** «auto» — по режиму хоста; иначе 10 / 20 / 30% избыточных пакетов. */
-export type LossProtection = 'auto' | 'low' | 'normal' | 'high'
+export type LossProtection = 'auto' | 'low' | 'normal' | 'high' | 'max'
 
 /** Баланс кодирования: задержка или качество картинки при том же битрейте. */
 export type EncoderPreset = 'auto' | 'latency' | 'balanced' | 'quality' | 'custom'
@@ -141,6 +141,8 @@ export interface HostSettings {
 export interface StreamPolicy {
   hostAudio: boolean
   maxBitrateKbps: number
+  /** Потолок для ровного прямого канала через NetBird или Tailscale (только «Авто»; нескольким — если исходящий канал хоста доказан замером). */
+  wideCapKbps?: number
   /** Разрешение и частота транслируемого монитора хоста: выше них стримить бессмысленно (0 — без ограничения). */
   hostWidth: number
   hostHeight: number
@@ -377,8 +379,8 @@ export type VpnKind = 'radmin' | 'zerotier' | 'netbird' | 'tailscale' | 'other'
 export const KNOWN_NETS = ['radmin', 'netbird', 'tailscale', 'zerotier'] as const
 export type KnownNet = (typeof KNOWN_NETS)[number]
 
-/** Порядок выбора сети по умолчанию, когда до хоста есть несколько путей. */
-export const DEFAULT_NET_ORDER: VpnKind[] = ['netbird', 'radmin', 'tailscale', 'zerotier', 'other']
+/** Порядок выбора сети по умолчанию, когда до хоста есть несколько путей: основная сеть — Radmin (решение пользователя). */
+export const DEFAULT_NET_ORDER: VpnKind[] = ['radmin', 'netbird', 'tailscale', 'zerotier', 'other']
 
 /** Настройки сетей. */
 export interface NetSettings {
@@ -446,7 +448,7 @@ export type ChannelVerdict = 'ok' | 'wifi' | 'home' | 'line' | 'route' | 'relay'
 
 /** Что ещё нашлось на ПК при «Проверке канала» (подробности — channel.findings.<id>). */
 export interface ChannelFinding {
-  id: 'dpi' | 'booster' | 'vpnDefault' | 'wifiPower' | 'eee' | 'drops' | 'wifiScan' | 'homeJitter'
+  id: 'dpi' | 'booster' | 'vpnDefault' | 'wifiPower' | 'eee' | 'drops' | 'wifiScan' | 'homeJitter' | 'homeLoss'
   value?: string
   /** Можно исправить из окна проверки. */
   fix?: 'wifiPower'
@@ -708,6 +710,8 @@ export interface DiscoveredHost {
   lastSeen: number
   /** Номер запуска хоста из ответа поиска (0.7+): один хост в нескольких сетях. */
   runId?: string
+  /** Задержка до ответа на поиск: из нескольких сетей выбираем самую быструю. */
+  rttMs?: number
 }
 
 export interface AppInfo {

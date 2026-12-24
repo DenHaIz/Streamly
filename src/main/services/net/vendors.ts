@@ -112,6 +112,15 @@ export async function readTailscale(exe = TAILSCALE_EXE, timeoutMs = 4000): Prom
   return out ? parseTailscaleStatus(out) : null
 }
 
+/**
+ * Разбудить путь Tailscale: без трафика он забывается, и первое соединение могло не установиться и за 10 с.
+ * `tailscale ping` сам заканчивается, как только нашёлся прямой путь.
+ */
+export function wakeTailscale(ip: string, exe = TAILSCALE_EXE): void {
+  if (!ipv4(ip) || !existsSync(exe)) return
+  execFile(exe, ['ping', '--c=6', '--timeout=3s', ip], { timeout: 20_000, windowsHide: true }, () => undefined)
+}
+
 /** Адреса участников для поиска хостов: только в сети и не больше limit (большая корпоративная сеть — не повод слать пакеты всем). */
 export function peerTargets(nets: (VendorNet | null | undefined)[], limit = 64): string[] {
   const out: string[] = []

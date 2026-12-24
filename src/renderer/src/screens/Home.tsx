@@ -1,31 +1,23 @@
-import { AnimatePresence, motion } from 'framer-motion'
 import { ArrowRight, Cast, Radio, Settings as Gear, Users } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useApp } from '@/store/app'
-import { IconButton, riseIn, softSpring, stagger } from '@/components/ui'
+import { Button, Collapse } from '@/components/ui'
 import { UpdateBanner } from '@/components/Update'
 
-function BigAction({ icon, title, text, onClick, tone }: { icon: ReactNode; title: string; text: string; onClick: () => void; tone: 'violet' | 'cyan' }) {
+/** Главное действие: вся карточка — кнопка, внизу крупно написано, что произойдёт. */
+function BigAction({ icon, title, text, cta, onClick, tone }: { icon: ReactNode; title: string; text: string; cta: string; onClick: () => void; tone: 'violet' | 'cyan' }) {
   return (
-    <motion.button
-      variants={riseIn}
-      className={`big-action card tone-${tone}`}
-      onClick={onClick}
-      whileHover={{ y: -6, scale: 1.015 }}
-      whileTap={{ scale: 0.98 }}
-      transition={softSpring}
-    >
+    <button className={`big-action card tone-${tone}`} onClick={onClick}>
       <div className="big-action-glow" />
-      <motion.div className="big-action-icon" whileHover={{ rotate: -8, scale: 1.08 }} transition={softSpring}>
-        {icon}
-      </motion.div>
+      <div className="big-action-icon">{icon}</div>
       <div className="big-action-title">{title}</div>
       <div className="big-action-text">{text}</div>
-      <div className="big-action-arrow">
+      <div className="big-action-cta">
+        {cta}
         <ArrowRight size={20} />
       </div>
-    </motion.button>
+    </button>
   )
 }
 
@@ -48,62 +40,52 @@ export function Home() {
           <div className="muted">{t('app.tagline')}</div>
         </div>
         <div className="spacer" />
-        <IconButton label={t('common.settings')} onClick={() => go('settings')}>
-          <Gear size={19} />
-        </IconButton>
+        <Button size="lg" className="settings-btn" icon={<Gear size={20} />} onClick={() => go('settings')}>
+          {t('common.settings')}
+        </Button>
       </div>
 
       <UpdateBanner />
 
-      <AnimatePresence>
-        {(hosting || inSession) && (
-          <motion.button
-            className="banner card"
-            initial={{ opacity: 0, height: 0, marginBottom: 0 }}
-            animate={{ opacity: 1, height: 'auto', marginBottom: 18 }}
-            exit={{ opacity: 0, height: 0, marginBottom: 0 }}
-            transition={softSpring}
-            style={{ overflow: 'hidden' }}
-            onClick={() => go(hosting ? 'host' : 'connect')}
-          >
-            {hosting || streaming ? (
-              <span className="pill pill-danger">
-                <span className="dot pulse" />
-                {t('host.live')}
-              </span>
-            ) : (
-              <span className="pill pill-accent">
-                <span className="spinner" style={{ width: 11, height: 11, borderWidth: 2 }} />
-              </span>
-            )}
-            <span style={{ fontWeight: 600 }}>
-              {hosting
-                ? t('home.hostRunning', { count: playerCount })
-                : streaming
-                  ? t('home.streaming', { name: hostName })
-                  : t('home.connectingTo', { name: hostName })}
+      <Collapse open={hosting || inSession}>
+        <button className="banner card" onClick={() => go(hosting ? 'host' : 'connect')}>
+          {hosting || streaming ? (
+            <span className="pill pill-danger">
+              <span className="dot pulse" />
+              {t('host.live')}
             </span>
-            <span className="spacer" />
-            <span className="muted" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              {t('home.open')} <ArrowRight size={15} />
+          ) : (
+            <span className="pill pill-accent">
+              <span className="spinner" style={{ width: 11, height: 11, borderWidth: 2 }} />
             </span>
-          </motion.button>
-        )}
-      </AnimatePresence>
+          )}
+          <span className="banner-text">
+            {hosting
+              ? t('home.hostRunning', { count: playerCount })
+              : streaming
+                ? t('home.streaming', { name: hostName })
+                : t('home.connectingTo', { name: hostName })}
+          </span>
+          <span className="spacer" />
+          <span className="btn btn-primary btn-sm">
+            {t('home.open')} <ArrowRight size={15} />
+          </span>
+        </button>
+      </Collapse>
 
-      <motion.div className="big-actions" variants={stagger} initial="hidden" animate="show">
-        <BigAction tone="violet" icon={hosting ? <Radio size={30} /> : <Cast size={30} />} title={t('home.hostTitle')} text={t('home.hostText')} onClick={() => go('host')} />
-        <BigAction tone="cyan" icon={<Users size={30} />} title={t('home.connectTitle')} text={t('home.connectText')} onClick={() => go('connect')} />
-      </motion.div>
+      <div className="big-actions">
+        <BigAction tone="violet" icon={hosting ? <Radio size={30} /> : <Cast size={30} />} title={t('home.hostTitle')} text={t('home.hostText')} cta={hosting ? t('home.open') : t('home.hostCta')} onClick={() => go('host')} />
+        <BigAction tone="cyan" icon={<Users size={30} />} title={t('home.connectTitle')} text={t('home.connectText')} cta={inSession ? t('home.open') : t('home.connectCta')} onClick={() => go('connect')} />
+      </div>
 
-      <motion.div className="how" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ ...softSpring, delay: 0.25 }} aria-label={t('home.howTitle')}>
+      <div className="how" aria-label={t('home.howTitle')}>
         {[t('home.how1'), t('home.how2'), t('home.how3')].map((text, i) => (
           <div key={i} className="how-step card">
             <span className="how-num">{i + 1}</span>
             {text}
           </div>
         ))}
-      </motion.div>
+      </div>
     </div>
   )
 }

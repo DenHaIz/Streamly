@@ -38,9 +38,10 @@ import { HostController } from './services/host/controller'
 import { ClientController } from './services/client/controller'
 import { MoonlightRunner } from './services/moonlight/runner'
 import { detectNetworks, hasBroadcast, linkFor, netOnline, pickAddress } from './services/net/vpn'
-import { NETBIRD_EXE, peerInfo, peerTargets, readNetbird, readTailscale, type VendorNet } from './services/net/vendors'
+import { bestPath, PATH_WAIT_MS, PATH_WAIT_RELAYED_MS, settlePath } from './services/net/path'
+import { NETBIRD_EXE, peerInfo, peerTargets, readNetbird, readTailscale, wakeTailscale, type VendorNet } from './services/net/vendors'
 import { channelVerdict, pingHost, pingInternet, pingStats, unstable, wifiSignal } from './services/net/channel'
-import { fixWifiPower, gatewayBad, netFindings, netInfo, pingGateway, wifiScanPeriod, type GatewayPing } from './services/net/netcheck'
+import { fixWifiPower, gatewayBad, lossPeriod, netFindings, netInfo, pingGateway, wifiScanPeriod, type GatewayPing } from './services/net/netcheck'
 import { probeHosts, vpnNeighbors } from './services/net/discovery'
 import { diagnoseHost, probePort } from './services/net/diagnose'
 import { UpdateService } from './services/update/updater'
@@ -119,6 +120,8 @@ const adapterDescriptions = new Map<string, string>()
 const gatewayAdapters = new Set<string>()
 /** NetBird и Tailscale по `status --json` их программ (раз в 30 с, только если установлены). */
 const vendor: { netbird: VendorNet | null; tailscale: VendorNet | null } = { netbird: null, tailscale: null }
+/** Хосты, до которых прямого пути не появилось: перед следующим замером ждём меньше. */
+const relayedHosts = new Set<string>()
 /** Настройки сетей (до загрузки настроек — по умолчанию). */
 let netPrefs: NetSettings = { prefer: 'auto', disabled: [], extraAdapters: [] }
 function detect(): NetStatus {
@@ -142,6 +145,23 @@ function localInvite(inv: Invite): Invite {
   const best = pickAddress(all, net.links, netPrefs.prefer) ?? inv.address
   const alt = all.filter((a) => a !== best)
   return { ...inv, address: best, ...(alt.length ? { alt } : {}) }
+}
+/** Замер путей до хоста из последнего приглашения: пока друг решает, «Подключиться» ли, узнаём самую быструю сеть. */
+let invitePaths: { addresses: string[]; done: Promise<string | undefined> } | null = null
+function measureInvite(inv: Invite): Invite {
+  const addresses = [inv.address, ...(inv.alt ?? [])].filter((a) => linkFor(a, net.links))
+  invitePaths = null
+  if (addresses.length > 1 && netPrefs.prefer === 'auto') {
+    const done = probeHosts({ links: net.links, targets: addresses, windowMs: 1200 })
+      .then((found) => {
+        const paths = found.filter((f) => addresses.includes(f.address)).map((f) => ({ address: f.address, kind: linkFor(f.address, net.links)?.kind, rttMs: f.rttMs }))
+        log(`[client] invite paths: ${paths.map((p) => `${p.kind} ${p.rttMs} ms`).join(', ') || 'no answer'}`)
+        return bestPath(paths)?.address
+      })
+      .catch(() => undefined)
+    invitePaths = { addresses, done }
+  }
+  return inv
 }
 let quitting = false
 /** Streamly запустили снова, пока он закрывался. */
@@ -259,7 +279,7 @@ function createWindow(settings: Settings): void {
     title: 'Streamly',
     backgroundColor: dark ? DARK_BG : LIGHT_BG,
     titleBarStyle: 'hidden',
-    titleBarOverlay: { color: '#00000000', symbolColor: dark ? '#e8eaf0' : '#1b1e27', height: 40 },
+    titleBarOverlay: { color: '#00000000', symbolColor: dark ? '#e8eaf0' : '#1b1e27', height: 48 },
     icon: iconPath,
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -440,9 +460,34 @@ const started = app.whenReady().then(() => {
     linkKind: (address) => linkFor(address, net.links)?.kind,
     netPrefer: () => netPrefs.prefer,
     pathDirect: (address) => peerInfo([vendor.netbird, vendor.tailscale], address)?.direct,
+    wakePath: async (address) => {
+      const kind = linkFor(address, net.links)?.kind
+      if (kind !== 'netbird' && kind !== 'tailscale') return false
+      if (kind === 'tailscale') wakeTailscale(address)
+      const now = await (kind === 'netbird' ? readNetbird() : readTailscale())
+      if (now) vendor[kind] = now
+      return !!peerInfo([now ?? vendor[kind]], address)?.online
+    },
+    settlePath: async (address, cancelled) => {
+      const kind = linkFor(address, net.links)?.kind
+      if (kind !== 'netbird' && kind !== 'tailscale') return
+      const { direct, waitedMs } = await settlePath(
+        async () => {
+          const now = await (kind === 'netbird' ? readNetbird() : readTailscale())
+          if (!now) return null
+          vendor[kind] = now
+          return peerInfo([now], address)?.direct
+        },
+        { maxMs: relayedHosts.has(address) ? PATH_WAIT_RELAYED_MS : PATH_WAIT_MS, cancelled }
+      )
+      // Так и не узнали, какой путь, — тоже запоминаем: иначе ждали бы полный срок при каждом подключении.
+      if (direct) relayedHosts.delete(address)
+      else if (!cancelled()) relayedHosts.add(address)
+      log(`[client] path before the probe: ${kind} ${direct === undefined ? 'unknown' : direct ? 'direct' : 'relayed'}, waited ${waitedMs} ms`)
+    },
     internetSample: async (seconds) => pingStats(await pingInternet({ count: seconds * 4, intervalMs: 250 })),
     moonlightLog: (since) => moonlight.logTail(since),
-    wifi: async () => (helper.available ? !!internetAdapter(await helper.netInfo())?.wifi : false),
+    wifi: async () => (helper.available ? internetAdapter(await helper.netInfo())?.wifi : undefined),
     isHung: async (pid) => (helper.available ? helper.hung(pid) : false),
     decoders: async () => {
       if (!helper.available) return undefined
@@ -591,6 +636,39 @@ const started = app.whenReady().then(() => {
 
   // ---------- Окна поверх игры ----------
   /**
+   * Окна, которые закрываются: меню ещё гаснет. Windows при показе скрытого окна на миг выводит его последний кадр,
+   * поэтому прячем окно только пустым — иначе при следующем открытии мигало прошлое меню.
+   */
+  const vanishing = new WeakMap<BrowserWindow, object>()
+  /** Окно на экране и не закрывается. */
+  const isShown = (w: BrowserWindow | null | undefined): boolean => !!w && !w.isDestroyed() && w.isVisible() && !vanishing.has(w)
+  /** once — сразу, не дожидаясь, пока содержимое погаснет само (карточки остались, но показывать их сейчас не нужно). */
+  const vanish = (w: BrowserWindow, at: 'faded' | 'once' = 'faded'): void => {
+    const token = {}
+    vanishing.set(w, token)
+    // Гаснущее меню не перехватывает клики: игрок уже стреляет.
+    w.setIgnoreMouseEvents(true)
+    const empty = w.webContents
+      .executeJavaScript(
+        at === 'once'
+          ? `new Promise((r) => { document.documentElement.dataset.blank = ''; requestAnimationFrame(() => requestAnimationFrame(() => r(true))) })`
+          : `new Promise((r) => { const f = () => document.querySelector('[data-top-menu], .notify-card') ? requestAnimationFrame(f) : requestAnimationFrame(() => r(true)); f() })`
+      )
+      .catch(() => undefined)
+    // Интерфейс не ответил (завис, перезагружается): окно всё равно не остаётся поверх игры.
+    void Promise.race([empty, new Promise((r) => setTimeout(r, 400))]).then(() => {
+      if (w.isDestroyed() || vanishing.get(w) !== token) return
+      vanishing.delete(w)
+      w.hide()
+    })
+  }
+  /** Перед показом: отменяет скрытие, окно снова принимает мышь. */
+  const appear = (w: BrowserWindow): void => {
+    vanishing.delete(w)
+    w.setIgnoreMouseEvents(false)
+    void w.webContents.executeJavaScript(`delete document.documentElement.dataset.blank`).catch(() => undefined)
+  }
+  /**
    * Окно поверх игры: «поверх всех» заново (игра в окне «без рамки» тоже бывает поверх всех и поднимает себя)
    * и, если нужно, активным. Electron сам часто не может забрать фокус у игры (Windows отдаёт его только процессу,
    * от которого пришёл последний ввод): это делает помощник.
@@ -606,7 +684,7 @@ const started = app.whenReady().then(() => {
       .raise(hwnd, activate)
       .then((ok) => {
         // Меню могли закрыть, пока помощник был занят.
-        if (w.isDestroyed() || !activate || !w.isVisible()) return
+        if (!activate || !isShown(w)) return
         w.focus()
         w.webContents.focus()
         if (!ok) log('[overlay] Windows did not let the window come to the front')
@@ -654,7 +732,7 @@ const started = app.whenReady().then(() => {
   const overlayPayload = (open: boolean): OverlayInfo => ({ open, screens: physScreens(), streamScreen: screenOf(windowInfo), windowMode: modeOf(windowInfo), busy: overlayBusy })
   const pushOverlay = (): void => {
     const o = overlay
-    if (o && !o.isDestroyed() && o.isVisible()) o.webContents.send(EVENT_CHANNEL, 'overlay', overlayPayload(true))
+    if (o && isShown(o)) o.webContents.send(EVENT_CHANNEL, 'overlay', overlayPayload(true))
   }
   /** Помощник может быть занят (WMI, звук): меню не должно ждать дольше полсекунды. */
   const quickInfo = async (pid: number): Promise<WindowInfo | null> =>
@@ -665,8 +743,8 @@ const started = app.whenReady().then(() => {
       windowInfo && !windowInfo.iconic && windowInfo.width > 0
         ? screen.getDisplayMatching(screen.screenToDipRect(null, windowInfo)).bounds
         : screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).bounds
-    o.setBounds(bounds)
-    if (JSON.stringify(o.getBounds()) !== JSON.stringify(bounds)) o.setBounds(bounds)
+    // Уже на месте — не трогаем: лишняя установка размеров прозрачного окна перерисовывает его с миганием.
+    for (let i = 0; i < 2 && JSON.stringify(o.getBounds()) !== JSON.stringify(bounds); i++) o.setBounds(bounds)
   }
   /** Меню открывается (ждём помощника до полсекунды): null — не открывается или открытие отменили. */
   let overlayOpening: object | null = null
@@ -682,6 +760,7 @@ const started = app.whenReady().then(() => {
     windowInfo = info
     overlay ??= createOverlay()
     const o = overlay
+    appear(o)
     placeOverlay(o)
     o.show()
     raise(o, true)
@@ -692,7 +771,7 @@ const started = app.whenReady().then(() => {
   /** После переноса или смены вида окна: меню снова активно и на мониторе трансляции. */
   const reraiseOverlay = (): void => {
     const o = overlay
-    if (!o || o.isDestroyed() || !o.isVisible()) return
+    if (!o || !isShown(o)) return
     placeOverlay(o)
     raise(o, true)
     closeOnBlur(o, () => hideOverlay(false))
@@ -783,16 +862,16 @@ const started = app.whenReady().then(() => {
   const hideOverlay = (backToGame: boolean): void => {
     overlayOpening = null
     const o = overlay
-    if (!o || o.isDestroyed() || !o.isVisible()) return
+    if (!o || !isShown(o)) return
     o.webContents.send(EVENT_CHANNEL, 'overlay', overlayPayload(false))
     o.removeAllListeners('blur')
-    o.hide()
+    vanish(o)
     const pid = client.streamPid
     if (backToGame && pid && helper.available) void helper.focus(pid).catch(() => undefined)
   }
   onOverlayClose = () => hideOverlay(true)
   const toggleOverlay = (): void => {
-    if (overlay?.isVisible()) hideOverlay(true)
+    if (isShown(overlay)) hideOverlay(true)
     else if (overlayOpening) overlayOpening = null
     else void showOverlay().catch((e: unknown) => log('[overlay] show failed', e))
   }
@@ -814,6 +893,7 @@ const started = app.whenReady().then(() => {
     m.setBounds(screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).bounds)
     const open = (): void => {
       hostMenuLoading = false
+      appear(m)
       m.show()
       raise(m, true)
       m.webContents.send(EVENT_CHANNEL, 'hostMenu', { open: true })
@@ -830,14 +910,14 @@ const started = app.whenReady().then(() => {
   let hostMenuLoading = false
   const hideHostMenu = (): void => {
     const m = hostMenu
-    if (!m || m.isDestroyed() || !m.isVisible()) return
+    if (!m || !isShown(m)) return
     m.webContents.send(EVENT_CHANNEL, 'hostMenu', { open: false })
     m.removeAllListeners('blur')
-    m.hide()
+    vanish(m)
     // Меню закрыто — плашка с запросами снова на месте.
     syncHostNotify()
   }
-  const toggleHostMenu = (): void => (hostMenu?.isVisible() ? hideHostMenu() : showHostMenu())
+  const toggleHostMenu = (): void => (isShown(hostMenu) ? hideHostMenu() : showHostMenu())
 
   // ---------- Плашка запросов поверх игры (не забирает фокус) ----------
   let notifyHeight = 120
@@ -850,9 +930,12 @@ const started = app.whenReady().then(() => {
     const hs = host.getState()
     const pending = hs.requests.length > 0 || hs.players.some((p) => !!p.inputRequest)
     const appVisible = !!win && win.isVisible() && win.isFocused()
-    const want = settings.get().host.gameNotify && hs.phase === 'running' && pending && !appVisible && !hostMenu?.isVisible()
+    const want = settings.get().host.gameNotify && hs.phase === 'running' && pending && !appVisible && !isShown(hostMenu)
     if (!want) {
-      if (hostNotifyWin && !hostNotifyWin.isDestroyed() && hostNotifyWin.isVisible()) hostNotifyWin.hide()
+      if (hostNotifyWin && isShown(hostNotifyWin)) {
+        // Запросов больше нет — карточка сначала гаснет. Есть, но открыто меню или само приложение — прячем сразу.
+        vanish(hostNotifyWin, pending ? 'once' : 'faded')
+      }
       if (notifyKeepTop) clearInterval(notifyKeepTop)
       notifyKeepTop = null
       return
@@ -865,7 +948,8 @@ const started = app.whenReady().then(() => {
       return
     }
     if (hostNotifyWin.webContents.isLoading()) return
-    if (!hostNotifyWin.isVisible()) {
+    if (!isShown(hostNotifyWin)) {
+      appear(hostNotifyWin)
       placeNotify(hostNotifyWin)
       hostNotifyWin.showInactive()
       const w = hostNotifyWin
@@ -873,7 +957,7 @@ const started = app.whenReady().then(() => {
       // Игра может снова встать «поверх всех»: пока плашка видна, поднимаем её (без фокуса).
       if (notifyKeepTop) clearInterval(notifyKeepTop)
       notifyKeepTop = setInterval(() => {
-        if (w.isDestroyed() || !w.isVisible()) {
+        if (!isShown(w)) {
           if (notifyKeepTop) clearInterval(notifyKeepTop)
           notifyKeepTop = null
           return
@@ -1375,7 +1459,7 @@ const started = app.whenReady().then(() => {
     if (pendingInvite) {
       const inv = pendingInvite
       pendingInvite = null
-      return localInvite(inv)
+      return measureInvite(localInvite(inv))
     }
     // Discord не делает ссылки streamly:// кликабельными: приглашение, скопированное в буфер, Streamly замечает сам.
     const text = String(await clipboard.readText()).slice(0, 2000)
@@ -1384,7 +1468,7 @@ const started = app.whenReady().then(() => {
     const own = new Set(net.links.map((l) => l.ip))
     if (!inv || text === offeredClipboard || [inv.address, ...(inv.alt ?? [])].some((a) => own.has(a))) return null
     offeredClipboard = text
-    return localInvite(inv)
+    return measureInvite(localInvite(inv))
   })
   /** Отчёт для разбора проблем: версии, сеть, состояние (без паролей и токенов) и хвост журнала. */
   const diagnosticsReport = (): string => {
@@ -1404,7 +1488,7 @@ const started = app.whenReady().then(() => {
   }
   handle(IPC.copyDiagnostics, () => clipboard.writeText(diagnosticsReport()))
   handle(IPC.setTitleBar, (dark: boolean) => {
-    win?.setTitleBarOverlay({ color: '#00000000', symbolColor: dark ? '#e8eaf0' : '#1b1e27', height: 40 })
+    win?.setTitleBarOverlay({ color: '#00000000', symbolColor: dark ? '#e8eaf0' : '#1b1e27', height: 48 })
     win?.setBackgroundColor(dark ? DARK_BG : LIGHT_BG)
   })
 
@@ -1429,9 +1513,11 @@ const started = app.whenReady().then(() => {
   handle(IPC.clientGetState, () => client.getState())
   handle(IPC.clientDiscover, () => client.discover())
   handle(IPC.clientGetHosts, () => client.getHosts())
-  handle(IPC.clientConnect, (address: string, inviteCode?: string) =>
-    client.connect(String(address), { inviteCode: typeof inviteCode === 'string' && /^[\w-]{8,64}$/.test(inviteCode) ? inviteCode : undefined })
-  )
+  handle(IPC.clientConnect, async (address: string, inviteCode?: string) => {
+    const code = typeof inviteCode === 'string' && /^[\w-]{8,64}$/.test(inviteCode) ? inviteCode : undefined
+    const fastest = code && invitePaths?.addresses.includes(String(address)) ? await invitePaths.done : undefined
+    return client.connect(fastest ?? String(address), { inviteCode: code })
+  })
   handle(IPC.clientRequestInput, (perms: Partial<InputPerms>) =>
     client.requestInput({ keyboard: perms?.keyboard === true, mouse: perms?.mouse === true, gamepad: perms?.gamepad === true })
   )
@@ -1471,10 +1557,12 @@ const started = app.whenReady().then(() => {
     // идёт раз в 30–120 с. Одновременно — пинг своего роутера и сведения о ПК (перехватчики, VPN, энергосбережение).
     const intervalMs = 250
     const count = long === true ? 480 : 80
-    const [hostSamples, netSamples, gw, info, wifiHelper] = await Promise.all([
+    const [hostSamples, netSamples, gw, gwDense, info, wifiHelper] = await Promise.all([
       a ? pingHost(a, { bindIp: link?.ip, count, intervalMs }) : Promise.resolve(undefined),
       pingInternet({ count, intervalMs }),
       pingGateway(count, intervalMs).catch(() => ({ samples: [] }) as GatewayPing),
+      // Частые пинги роутера — для редких потерь (lossPeriod).
+      pingGateway(400, 50, 200).catch(() => ({ samples: [] }) as GatewayPing),
       netInfo().catch(() => undefined),
       helper.available ? helper.netInfo().then((l) => !!internetAdapter(l)?.wifi).catch(() => false) : Promise.resolve(false)
     ])
@@ -1501,6 +1589,8 @@ const started = app.whenReady().then(() => {
     // До роутера скакало, но до хоста и интернета за эти 20 с терпимо: вывод «в порядке», а в игре такие скачки
     // дадут рывки. Подсказываем отдельно (на ноутбуке в офисном Wi-Fi: медиана 1 мс, но до 148 мс).
     if (homeBad && gateway && verdict !== 'wifi' && verdict !== 'home') findings.unshift({ id: 'homeJitter', value: String(gateway.maxMs) })
+    const lossSec = homeBad ? undefined : lossPeriod(gwDense.samples, 20)
+    if (lossSec) findings.unshift({ id: 'homeLoss', value: String(lossSec) })
     const kinds = [...new Set(n.links.map((l) => l.kind))] as VpnKind[]
     const report: ChannelReport = {
       ...(a ? { address: a } : {}),
@@ -1593,7 +1683,7 @@ const started = app.whenReady().then(() => {
     }
     showWindow()
     const inv = parseInviteLink(argv.join(' '))
-    if (inv) broadcast('invite', localInvite(inv))
+    if (inv) broadcast('invite', measureInvite(localInvite(inv)))
   })
 
   // Перед выходом снимаем права у всех и закрываем стримы.

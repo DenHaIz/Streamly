@@ -1,0 +1,38 @@
+/*
+ * Отклик на нажатие — один для всего интерфейса: сжатие сразу под пальцем и мягкий возврат.
+ * scale, а не transform: transform у карточек списков занят framer-motion.
+ * Чем больше кнопка, тем меньше доля: край сдвигается на 1–4 px и у значка, и у карточки на пол-экрана.
+ */
+:is(
+    .btn,
+    .segmented button,
+    .net-badge,
+    .tab,
+    .perm:not(.static),
+    .menu-item,
+    .hotkey-input,
+    .link-btn,
+    .disclosure,
+    .error-details-toggle,
+    .ovm-tile,
+    .ovm-btn,
+    .ovm-tool,
+    .ovm-seg button,
+    .ovm-sheet-x,
+    .ovm-yes,
+    .ovm-no,
+    .address
+  ):active:not(:disabled) {
+  scale: 0.97;
+  transition-duration: 0.06s;
+}
+
+:is(.icon-btn, .back-btn, .ovm-x, .ovm-ico.btn-like):active:not(:disabled) {
+  scale: 0.93;
+  transition-duration: 0.06s;
+}
+
+:is(.big-action, .host-card, .ovm-acc, .ovm-mon, .ovm-big, .btn.wide):active:not(:disabled) {
+  scale: 0.985;
+  transition-duration: 0.06s;
+}

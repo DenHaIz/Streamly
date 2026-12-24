@@ -1,4 +1,3 @@
-import { AnimatePresence, motion } from 'framer-motion'
 import { Activity, CheckCircle2, Globe, Info, Router, RotateCcw, Server, Timer, TriangleAlert, Wifi, Wrench } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -74,36 +73,34 @@ export function ChannelCheckModal({ open, address, onClose }: { open: boolean; a
         <h3 className="modal-title">{t('channel.title')}</h3>
         {address && <div className="modal-sub">{address}</div>}
 
-        <AnimatePresence mode="wait" initial={false}>
           {running ? (
-            <motion.div key="run" className="channel-verdict accent" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }}>
+            <div key="run" className="channel-verdict accent">
               <span className="spinner" style={{ width: 18, height: 18, borderWidth: 2 }} />
               <div>
                 <div className="channel-verdict-title">{t('channel.running', { target: address ?? t('channel.internet'), left })}</div>
                 <div className="progress">
-                  <motion.div className="progress-bar" initial={{ width: '0%' }} animate={{ width: '100%' }} transition={{ duration: seconds, ease: 'linear' }} />
+                  <div className="progress-bar" style={{ transform: `scaleX(${1 - left / seconds})` }} />
                 </div>
               </div>
-            </motion.div>
+            </div>
           ) : !report ? (
-            <motion.div key="failed" className="channel-verdict warning" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }}>
+            <div key="failed" className="channel-verdict warning swap">
               <TriangleAlert size={22} />
               <div>
                 <div className="channel-verdict-title">{t('channel.failed')}</div>
                 <div className="channel-verdict-text">{t('channel.failedText')}</div>
               </div>
-            </motion.div>
+            </div>
           ) : (
-            <motion.div key="done" className={`channel-verdict ${tone}`} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -6 }}>
+            <div key="done" className={`channel-verdict swap ${tone}`}>
               {tone === 'success' ? <CheckCircle2 size={22} /> : <TriangleAlert size={22} />}
               <div>
                 <div className="channel-verdict-title">{title}</div>
                 <div className="channel-verdict-text">{text}</div>
                 {report.alternatives.length > 0 && report.verdict !== 'ok' && <div className="channel-verdict-text">{t('channel.alt', { list: names(report.alternatives) })}</div>}
               </div>
-            </motion.div>
+            </div>
           )}
-        </AnimatePresence>
 
         {report && (
           <div className="channel-grid">
@@ -176,7 +173,7 @@ function FindingRow({ f }: { f: ChannelFinding }) {
         <div className="channel-finding-sub">{fix === 'done' ? t('channel.fixed') : fix === 'failed' ? t('channel.fixFailed') : t(`channel.findings.${f.id}.text`, { value: f.value })}</div>
       </div>
       {f.fix && fix !== 'done' && (
-        <Button size="sm" variant="ghost" icon={<Wrench size={14} />} disabled={fix === 'busy'} onClick={apply}>
+        <Button size="sm" variant="primary" icon={<Wrench size={14} />} disabled={fix === 'busy'} onClick={apply}>
           {t('channel.fix')}
         </Button>
       )}

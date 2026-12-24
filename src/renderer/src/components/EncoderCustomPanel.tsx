@@ -1,8 +1,7 @@
-import { motion } from 'framer-motion'
 import { useTranslation } from 'react-i18next'
 import type { EncoderCustom, EncoderVendor } from '@shared/types'
 import { useApp } from '@/store/app'
-import { Row, Segmented, Select, softSpring, Switch } from '@/components/ui'
+import { Row, Segmented, Select, Switch } from '@/components/ui'
 
 /** Группа параметров одного кодировщика (вне компонента панели: иначе при каждом изменении всё пересоздаётся и теряется фокус). */
 function Group({ vendor, used, title, children }: { vendor: EncoderVendor; used?: EncoderVendor; title: string; children: React.ReactNode }) {
@@ -30,7 +29,7 @@ export function EncoderCustomPanel() {
   const set = (patch: Partial<EncoderCustom>): void => void update({ host: { encoderCustom: patch } })
 
   return (
-    <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} transition={softSpring} style={{ overflow: 'hidden' }}>
+    <div className="encoder-panel">
       <div className="info-note">{t('settings.encoderCustomHint')}</div>
 
       <Group used={used} vendor="nvenc" title="NVIDIA NVENC">
@@ -101,6 +100,6 @@ export function EncoderCustomPanel() {
           <Segmented<string> value={String(c.swThreads)} onChange={(v) => set({ swThreads: Number(v) })} options={['2', '4', '8', '12', '16'].map((v) => ({ value: v, label: v }))} />
         </Row>
       </Group>
-    </motion.div>
+    </div>
   )
 }
